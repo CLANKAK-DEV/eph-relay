@@ -1,0 +1,21 @@
+{
+  "name": "@ephmoney/relay-client",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Minimal relayer and wallet client for the ephemeral stealth withdrawal relay (Sepolia and local anvil only).",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "e2e": "tsx scripts/e2e-anvil.ts",
+    "test": "tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "viem": "^2.58.10"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

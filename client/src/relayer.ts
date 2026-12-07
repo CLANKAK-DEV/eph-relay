@@ -1,0 +1,134 @@
+import {
+  type Account,
+  type Address,
+  type Chain,
+  type Hex,
+  type PublicClient,
+  type Transport,
+  type WalletClient,
+  type SignedAuthorization,
+} from "viem";
+import { artifact } from "./abi.js";
+import { Mode, NO_SPONSOR, receiptTypes, type Pull, type Receipt, type Sponsor, type Withdrawal } from "./types.js";
+import { withdrawalDigest } from "./wallet.js";
+
+const FWD = artifact("StealthForwarder.sol").abi;
+const REG = artifact("RelayerRegistry.sol").abi;
+const TANK = artifact("GasTank.sol").abi;
+
+export type RelayRequest = {
+  withdrawal: Withdrawal;
+  stealthSig: Hex;
+  pull: Pull;
+  authorization?: SignedAuthorization; // only for Mode.DELEGATE when the stealth address is not delegated yet
+  sponsor?: Sponsor;
+};
+
+export type RelayerConfig = {
+  forwarder: Address;
+  registry: Address;
+  tank: Address;
+  /** Smallest fee, in bps of the amount, this relayer accepts for unsponsored withdrawals. */
+  minFeeBps: bigint;
+  /** Seconds between accepting a request and the relayBy in the signed Receipt. */
+  receiptWindow: bigint;
+  /** Do not keep request logs. The client never writes requests to disk. */
+  keepLogs: false;
+};
+
+/**
+ * Minimal relayer. It validates a request, simulates it, signs a Receipt, and submits it from its own
+ * address, paying the gas. It only ever sees what is in the request (stealth address, token, amount,
+ * recipient, fee cap) and the network address the request came from. Run it behind Tor or OHTTP to drop
+ * the latter. It never holds user funds: tokens move from the stealth address straight to the recipient.
+ */
+export class Relayer {
+  constructor(
+    readonly pub: PublicClient,
+    readonly wallet: WalletClient<Transport, Chain, Account>,
+    readonly cfg: RelayerConfig,
+  ) {}
+
+  get address(): Address {
+    return this.wallet.account.address;
+  }
+
+  digest(w: Withdrawal): Hex {
+    return withdrawalDigest(this.wallet.chain.id, this.cfg.forwarder, w);
+  }
+
+  /** Fee this relayer will charge: its floor, never above the user's signed cap. */
+  quoteFee(w: Withdrawal): bigint {
+    const fee = (w.amount * this.cfg.minFeeBps) / 10_000n;
+    if (fee > w.maxFee) throw new Error(`maxFee ${w.maxFee} below this relayer's floor ${fee}`);
+    return fee;
+  }
+
+  async validate(req: RelayRequest, nowSec: bigint): Promise<{ fee: bigint; gas: bigint }> {
+    const w = req.withdrawal;
+    if (nowSec > w.deadline) throw new Error("expired");
+    const sponsored = !!req.sponsor && req.sponsor.integrator !== NO_SPONSOR.integrator;
+    // EPH backed vouchers (payIn 1) pay at the rate locked at purchase. A relayer may decline them here.
+    const fee = sponsored ? 0n : this.quoteFee(w);
+    return { fee, gas: await this.estimate(req, fee) };
+  }
+
+  /**
+   * Estimate with a real fee: a zero gas price makes the tank's metering write nothing, so a
+   * zero-price estimate is too low for sponsored withdrawals. Adds 20% headroom.
+   */
+  async estimate(req: RelayRequest, fee: bigint): Promise<bigint> {
+    const fees = await this.pub.estimateFeesPerGas();
+    const gas = await this.pub.estimateContractGas({
+      address: this.cfg.forwarder,
+      abi: FWD,
+      functionName: "withdraw",
+      args: [req.withdrawal, req.stealthSig, req.pull, fee, req.sponsor ?? NO_SPONSOR],
+      account: this.wallet.account,
+      authorizationList: req.authorization && req.pull.mode === Mode.DELEGATE ? [req.authorization] : undefined,
+      maxFeePerGas: fees.maxFeePerGas,
+      maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
+    } as never);
+    return (gas * 12n) / 10n;
+  }
+
+  /** Signs a Receipt: a promise, backed by the bond, to execute by relayBy. */
+  async receipt(w: Withdrawal, nowSec: bigint): Promise<{ receipt: Receipt; signature: Hex }> {
+    const receipt: Receipt = { relayer: this.address, withdrawal: this.digest(w), relayBy: nowSec + this.cfg.receiptWindow };
+    const signature = await this.wallet.signTypedData({
+      domain: { name: "ephemeral RelayerRegistry", version: "1", chainId: this.wallet.chain.id, verifyingContract: this.cfg.registry },
+      types: receiptTypes,
+      primaryType: "Receipt",
+      message: receipt,
+    });
+    return { receipt, signature };
+  }
+
+  async submit(req: RelayRequest, fee: bigint): Promise<Hex> {
+    const w = req.withdrawal;
+    if (BigInt(Math.floor(Date.now() / 1000)) < w.notBefore && this.wallet.chain.id !== 31337) {
+      throw new Error("notBefore not reached; hold the request");
+    }
+    const gas = await this.estimate(req, fee);
+    return this.wallet.writeContract({
+      address: this.cfg.forwarder,
+      abi: FWD,
+      functionName: "withdraw",
+      args: [w, req.stealthSig, req.pull, fee, req.sponsor ?? NO_SPONSOR],
+      gas,
+      authorizationList: req.authorization && req.pull.mode === Mode.DELEGATE ? [req.authorization] : undefined,
+    } as never);
+  }
+
+  async register(eph: Address, bond: bigint, metaHash: Hex) {
+    const erc20 = [{ type: "function", name: "approve", stateMutability: "nonpayable", inputs: [{ type: "address" }, { type: "uint256" }], outputs: [{ type: "bool" }] }] as const;
+    const h1 = await this.wallet.writeContract({ address: eph, abi: erc20, functionName: "approve", args: [this.cfg.registry, bond] } as never);
+    await this.pub.waitForTransactionReceipt({ hash: h1 });
+    const h2 = await this.wallet.writeContract({ address: this.cfg.registry, abi: REG, functionName: "register", args: [bond, this.address, metaHash] } as never);
+    return this.pub.waitForTransactionReceipt({ hash: h2 });
+  }
+
+  async claimTank() {
+    return this.wallet.writeContract({ address: this.cfg.tank, abi: TANK, functionName: "claim", args: [] } as never);
+  }
+}

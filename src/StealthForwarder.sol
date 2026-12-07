@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.28;
+
+import {EIP712} from "./lib/EIP712.sol";
+import {ECDSA} from "./lib/ECDSA.sol";
+import {SafeERC20} from "./lib/SafeERC20.sol";
+import {IERC20Permit, ISignatureTransfer} from "./interfaces/IExternal.sol";
+import {RelayerParams} from "./RelayerParams.sol";
+
+interface IStealthDelegate {
+    function pull(address token, address to, uint256 amount) external returns (bool);
+}
+
+interface IRegistryView {
+    function isActive(address relayer) external view returns (bool);
+}
+
+interface IGasTank {
+    function settle(Sponsor calldata sp, bytes32 withdrawal, address relayer, uint256 gasUsed) external;
+}
+
+/// @notice Integrator sponsorship attached to a withdrawal. integrator == address(0) means not sponsored.
+struct Sponsor {
+    address integrator;
+    uint256 maxChargeWei;
+    uint256 maxGasPrice;
+    uint8 payIn; // 0: ETH backed credits, 1: EPH backed credits
+    uint64 deadline;
+    bytes signature;
+}
+
+/// @title StealthForwarder
+/// @notice Moves an ERC-20 out of a token-only stealth address without that address ever holding ETH.
+///         The stealth key signs a Withdrawal off-chain. Any relayer submits it and pays the gas.
+///         Tokens go straight from the stealth address to the recipient and to the relayer: this contract
+///         never holds user funds, not even inside the transaction.
+///         Pull modes: EIP-2612 permit, Permit2 signature transfer, or an EIP-7702 delegation to StealthDelegate.
+contract StealthForwarder is EIP712 {
+    using SafeERC20 for address;
+
+    enum Mode {
+        PERMIT,
+        PERMIT2,
+        DELEGATE
+    }
+
+    struct Withdrawal {
+        address stealth; // the one-time address that holds the token
+        address token;
+        uint256 amount; // total debited from the stealth address
+        address recipient; // receives amount - fee
+        uint256 maxFee; // most the relayer may take, in the withdrawn token
+        uint256 nonce; // free salt chosen by the wallet; each signed withdrawal can run once
+        uint64 notBefore; // earliest execution time (lets the user add a random delay)
+        uint64 deadline;
+        address exclusiveRelayer; // optional: only this relayer may execute before exclusiveUntil
+        uint64 exclusiveUntil;
+    }
+
+    struct Pull {
+        Mode mode;
+        // PERMIT: EIP-2612 signature by the stealth key, spender = this contract, value >= amount
+        uint256 permitDeadline;
+        uint8 v;
+        bytes32 r;
+        bytes32 s;
+        // PERMIT2: batch signature transfer, permitted = [(token, amount), (token, maxFee)]
+        uint256 permit2Nonce;
+        uint256 permit2Deadline;
+        bytes permit2Signature;
+    }
+
+    bytes32 public constant WITHDRAWAL_TYPEHASH = keccak256(
+        "Withdrawal(address stealth,address token,uint256 amount,address recipient,uint256 maxFee,uint256 nonce,uint64 notBefore,uint64 deadline,address exclusiveRelayer,uint64 exclusiveUntil)"
+    );
+
+    /// @dev Transient slot: set once a withdrawal ran in the current transaction.
+    bytes32 private constant ONCE_SLOT = keccak256("eph.relay.forwarder.once");
+
+    RelayerParams public immutable params;
+    ISignatureTransfer public immutable permit2;
+    address private immutable _deployer;
+    IRegistryView public registry;
+    IGasTank public tank;
+
+    struct Execution {
+        uint64 at;
+        address by;
+    }
+
+    /// @notice When and by whom each signed withdrawal ran. Doubles as replay protection.
+    mapping(bytes32 => Execution) public executions;
+
+    event Withdrawn(
+        bytes32 indexed withdrawal,
+        address indexed stealth,
+        address indexed relayer,
+        address token,
+        uint256 amount,
+        uint256 fee,
+        Mode mode,
+        address integrator
+    );
+
+    error AlreadyWired();
+    error OneWithdrawalPerTx();
+    error NotYet();
+    error Expired();
+    error Exclusive();
+    error AlreadyExecuted();
+    error BadSigner();
+    error FeeTooHigh();
+    error SponsoredMustBeFree();
+    error RelayerNotActive();
+    error DelegateFailed();
+
+    constructor(RelayerParams params_, ISignatureTransfer permit2_) EIP712("ephemeral StealthForwarder", "1") {
+        params = params_;
+        permit2 = permit2_;
+        _deployer = msg.sender;
+    }
+
+    function wire(IRegistryView registry_, IGasTank tank_) external {
+        if (msg.sender != _deployer || address(registry) != address(0)) revert AlreadyWired();
+        registry = registry_;
+        tank = tank_;
+    }
+
+    function hashWithdrawal(Withdrawal calldata w) public view returns (bytes32) {
+        return _hashTyped(
+            keccak256(
+                abi.encode(
+                    WITHDRAWAL_TYPEHASH,
+                    w.stealth,
+                    w.token,
+                    w.amount,
+                    w.recipient,
+                    w.maxFee,
+                    w.nonce,
+                    w.notBefore,
+                    w.deadline,
+                    w.exclusiveRelayer,
+                    w.exclusiveUntil
+                )
+            )
+        );
+    }
+
+    /// @notice Execute a signed withdrawal. msg.sender is the relayer and receives `fee` in the token.
+    /// @param fee Chosen by the relayer, at most w.maxFee and at most MAX_FEE_BPS of w.amount. Zero when sponsored.
+    function withdraw(Withdrawal calldata w, bytes calldata stealthSig, Pull calldata p, uint256 fee, Sponsor calldata sp)
+        external
+        returns (bytes32 digest)
+    {
+        uint256 gasStart = gasleft();
+        _once();
+        if (block.timestamp < w.notBefore) revert NotYet();
+        if (block.timestamp > w.deadline) revert Expired();
+        if (w.exclusiveRelayer != address(0) && block.timestamp < w.exclusiveUntil && msg.sender != w.exclusiveRelayer) {
+            revert Exclusive();
+        }
+        if (fee > w.maxFee || fee * 10_000 > w.amount * params.get(RelayerParams.Param.MAX_FEE_BPS)) revert FeeTooHigh();
+        if (sp.integrator != address(0)) {
+            if (fee != 0) revert SponsoredMustBeFree();
+            if (!registry.isActive(msg.sender)) revert RelayerNotActive();
+        }
+
+        digest = hashWithdrawal(w);
+        if (executions[digest].at != 0) revert AlreadyExecuted();
+        if (ECDSA.recover(digest, stealthSig) != w.stealth) revert BadSigner();
+        executions[digest] = Execution(uint64(block.timestamp), msg.sender);
+
+        _pull(w, p, fee);
+
+        emit Withdrawn(digest, w.stealth, msg.sender, w.token, w.amount, fee, p.mode, sp.integrator);
+
+        // Metered gas: execution so far plus calldata at 16 gas per byte (an upper bound). Base cost, the
+        // tank's own work and any EIP-7702 authorization are covered by SPONSOR_OVERHEAD_GAS.
+        if (sp.integrator != address(0)) tank.settle(sp, digest, msg.sender, gasStart - gasleft() + msg.data.length * 16);
+    }
+
+    function executedAt(bytes32 digest) external view returns (uint64) {
+        return executions[digest].at;
+    }
+
+    function _pull(Withdrawal calldata w, Pull calldata p, uint256 fee) private {
+        uint256 net = w.amount - fee;
+        if (p.mode == Mode.PERMIT) {
+            // A front-run permit only sets the same allowance, so a failing permit is not fatal.
+            try IERC20Permit(w.token).permit(w.stealth, address(this), w.amount, p.permitDeadline, p.v, p.r, p.s) {} catch {}
+            w.token.safeTransferFrom(w.stealth, w.recipient, net);
+            if (fee != 0) w.token.safeTransferFrom(w.stealth, msg.sender, fee);
+        } else if (p.mode == Mode.PERMIT2) {
+            ISignatureTransfer.TokenPermissions[] memory permitted = new ISignatureTransfer.TokenPermissions[](2);
+            permitted[0] = ISignatureTransfer.TokenPermissions(w.token, w.amount);
+            permitted[1] = ISignatureTransfer.TokenPermissions(w.token, w.maxFee);
+            ISignatureTransfer.SignatureTransferDetails[] memory details =
+                new ISignatureTransfer.SignatureTransferDetails[](2);
+            details[0] = ISignatureTransfer.SignatureTransferDetails(w.recipient, net);
+            details[1] = ISignatureTransfer.SignatureTransferDetails(msg.sender, fee);
+            permit2.permitTransferFrom(
+                ISignatureTransfer.PermitBatchTransferFrom(permitted, p.permit2Nonce, p.permit2Deadline),
+                details,
+                w.stealth,
+                p.permit2Signature
+            );
+        } else {
+            if (!IStealthDelegate(w.stealth).pull(w.token, w.recipient, net)) revert DelegateFailed();
+            if (fee != 0 && !IStealthDelegate(w.stealth).pull(w.token, msg.sender, fee)) revert DelegateFailed();
+        }
+    }
+
+    /// @dev One stealth withdrawal per transaction. Batching two stealth addresses in one transaction would
+    ///      publish that one party handled both, which is exactly the link the user is trying to avoid.
+    function _once() private {
+        bytes32 slot = ONCE_SLOT;
+        uint256 used;
+        assembly {
+            used := tload(slot)
+        }
+        if (used != 0) revert OneWithdrawalPerTx();
+        assembly {
+            tstore(slot, 1)
+        }
+    }
+}

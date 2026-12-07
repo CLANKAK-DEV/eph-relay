@@ -1,0 +1,24 @@
+[profile.default]
+src = "src"
+out = "out"
+libs = ["lib"]
+test = "test"
+evm_version = "prague"
+optimizer = true
+via_ir = true
+optimizer_runs = 10000
+auto_detect_solc = true
+isolate = true
+remappings = [
+  "forge-std/=lib/forge-std/src/",
+  "solmate/=lib/solmate/",
+  "permit2/=lib/permit2/",
+]
+gas_reports = ["StealthForwarder", "RelayerRegistry", "GasTank", "RelayerParams", "SampledTwapOracle", "StealthDelegate"]
+
+[profile.default.fuzz]
+runs = 512
+
+[profile.default.invariant]
+runs = 64
+depth = 64

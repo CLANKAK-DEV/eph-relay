@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.28;
+
+interface IRegistryGov {
+    function governanceSlash(address relayer, uint256 bps, bytes32 evidenceHash) external;
+}
+
+/// @title RelayerParams
+/// @notice Every value $EPH holders govern, behind a timelock and inside hard bounds written in code.
+///         Phase 1: the governor is a multisig that only queues what passed a signal vote on eph.money/govern.
+///         Phase 3: the governor role moves to an on-chain vote contract. Bounds and the timelock never move.
+contract RelayerParams {
+    enum Param {
+        MIN_BOND, // EPH wei a relayer must keep bonded
+        UNBOND_DELAY, // seconds between requestExit and withdrawBond
+        LATE_GRACE, // seconds after relayBy before a late delivery counts as a fault
+        CLAIM_WINDOW, // seconds after relayBy during which a late delivery can be proven
+        LIVENESS_SLASH_BPS, // share of MIN_BOND taken per proven late or missed delivery
+        CLAIMANT_REWARD_BPS, // share of a slash paid to whoever proves it (rest is burned)
+        EVIDENCE_SLASH_MAX_BPS, // largest share of a bond a governance ejection may take
+        MAX_FEE_BPS, // protocol cap: relayer fee / withdrawn amount
+        EPH_HAIRCUT_BPS, // discount applied when credits are bought with EPH
+        EPH_CREDIT_CAP_PER_DAY, // wei of credits that can be bought with EPH per UTC day, all integrators
+        ADMISSION_OPEN, // 0: only admitted relayers may register, 1: anyone with the bond
+        SPONSOR_OVERHEAD_GAS, // gas added to a sponsored withdrawal's metered gas (base tx + calldata)
+        TIMELOCK_DELAY, // seconds between queue and execute
+        CHALLENGE_WINDOW_MAX // longest delivery window a relayer may publish in its standing policy
+    }
+
+    enum Kind {
+        SET_PARAM,
+        ADMIT,
+        EJECT,
+        SET_GOVERNOR
+    }
+
+    struct Proposal {
+        Kind kind;
+        uint8 param;
+        address target;
+        uint256 value;
+        bytes32 evidenceHash;
+        uint64 eta;
+    }
+
+    uint256 public constant MIN_TIMELOCK = 2 days;
+    uint256 public constant BPS = 10_000;
+
+    address public governor;
+    address public registry;
+    address private immutable _deployer;
+    uint256 public proposalCount;
+
+    mapping(uint8 => uint256) private _values;
+    mapping(address => bool) public admitted;
+    mapping(bytes32 => Proposal) public proposals;
+
+    event Queued(bytes32 indexed id, Kind kind, uint8 param, address target, uint256 value, bytes32 evidenceHash, uint64 eta);
+    event Executed(bytes32 indexed id);
+    event Cancelled(bytes32 indexed id);
+    event ParamSet(uint8 indexed param, uint256 value);
+
+    error NotGovernor();
+    error OutOfBounds(uint8 param, uint256 value);
+    error UnknownProposal();
+    error TooEarly();
+    error AlreadyWired();
+    error Inconsistent();
+
+    modifier onlyGovernor() {
+        if (msg.sender != governor) revert NotGovernor();
+        _;
+    }
+
+    constructor(address governor_) {
+        governor = governor_;
+        _deployer = msg.sender;
+        _values[uint8(Param.MIN_BOND)] = 1_000_000e18;
+        _values[uint8(Param.UNBOND_DELAY)] = 7 days;
+        _values[uint8(Param.LATE_GRACE)] = 120;
+        _values[uint8(Param.CLAIM_WINDOW)] = 1 days;
+        _values[uint8(Param.LIVENESS_SLASH_BPS)] = 200;
+        _values[uint8(Param.CLAIMANT_REWARD_BPS)] = 1000;
+        _values[uint8(Param.EVIDENCE_SLASH_MAX_BPS)] = 5000;
+        _values[uint8(Param.MAX_FEE_BPS)] = 300;
+        _values[uint8(Param.EPH_HAIRCUT_BPS)] = 3000;
+        _values[uint8(Param.EPH_CREDIT_CAP_PER_DAY)] = 1 ether;
+        _values[uint8(Param.ADMISSION_OPEN)] = 0;
+        _values[uint8(Param.SPONSOR_OVERHEAD_GAS)] = 60_000;
+        _values[uint8(Param.TIMELOCK_DELAY)] = MIN_TIMELOCK;
+        _values[uint8(Param.CHALLENGE_WINDOW_MAX)] = 1 hours;
+    }
+
+    /// @notice One-time link to the registry, so EJECT proposals can slash. Callable once by the deployer.
+    function wire(address registry_) external {
+        if (msg.sender != _deployer || registry != address(0)) revert AlreadyWired();
+        registry = registry_;
+    }
+
+    function get(Param p) public view returns (uint256) {
+        return _values[uint8(p)];
+    }
+
+    /// @notice Hard bounds. No vote can move a value outside these.
+    function bounds(uint8 p) public pure returns (uint256 lo, uint256 hi) {
+        if (p == uint8(Param.MIN_BOND)) return (10_000e18, 50_000_000e18);
+        if (p == uint8(Param.UNBOND_DELAY)) return (3 days, 60 days);
+        if (p == uint8(Param.LATE_GRACE)) return (30, 1 hours);
+        if (p == uint8(Param.CLAIM_WINDOW)) return (1 hours, 3 days);
+        if (p == uint8(Param.LIVENESS_SLASH_BPS)) return (10, 2000);
+        if (p == uint8(Param.CLAIMANT_REWARD_BPS)) return (0, 5000);
+        if (p == uint8(Param.EVIDENCE_SLASH_MAX_BPS)) return (0, BPS);
+        if (p == uint8(Param.MAX_FEE_BPS)) return (1, 1000);
+        if (p == uint8(Param.EPH_HAIRCUT_BPS)) return (500, 5000);
+        if (p == uint8(Param.EPH_CREDIT_CAP_PER_DAY)) return (0, 100 ether);
+        if (p == uint8(Param.ADMISSION_OPEN)) return (0, 1);
+        if (p == uint8(Param.SPONSOR_OVERHEAD_GAS)) return (21_000, 200_000);
+        if (p == uint8(Param.TIMELOCK_DELAY)) return (MIN_TIMELOCK, 30 days);
+        if (p == uint8(Param.CHALLENGE_WINDOW_MAX)) return (1 minutes, 1 days);
+        revert OutOfBounds(p, 0);
+    }
+
+    function queue(Kind kind, uint8 param, address target, uint256 value, bytes32 evidenceHash)
+        external
+        onlyGovernor
+        returns (bytes32 id)
+    {
+        if (kind == Kind.SET_PARAM) _checkBounds(param, value);
+        if (kind == Kind.ADMIT && value > 1) revert OutOfBounds(param, value);
+        if (kind == Kind.EJECT && value > get(Param.EVIDENCE_SLASH_MAX_BPS)) revert OutOfBounds(param, value);
+        uint64 eta = uint64(block.timestamp + get(Param.TIMELOCK_DELAY));
+        id = keccak256(abi.encode(kind, param, target, value, evidenceHash, ++proposalCount));
+        proposals[id] = Proposal(kind, param, target, value, evidenceHash, eta);
+        emit Queued(id, kind, param, target, value, evidenceHash, eta);
+    }
+
+    function cancel(bytes32 id) external onlyGovernor {
+        if (proposals[id].eta == 0) revert UnknownProposal();
+        delete proposals[id];
+        emit Cancelled(id);
+    }
+
+    /// @notice Anyone may execute a queued proposal once its timelock passed.
+    function execute(bytes32 id) external {
+        Proposal memory p = proposals[id];
+        if (p.eta == 0) revert UnknownProposal();
+        if (block.timestamp < p.eta) revert TooEarly();
+        delete proposals[id];
+        if (p.kind == Kind.SET_PARAM) {
+            _checkBounds(p.param, p.value);
+            _values[p.param] = p.value;
+            _checkConsistency();
+            emit ParamSet(p.param, p.value);
+        } else if (p.kind == Kind.ADMIT) {
+            admitted[p.target] = p.value == 1;
+        } else if (p.kind == Kind.EJECT) {
+            admitted[p.target] = false;
+            // Re-check the cap at execution time: the cap may have been lowered while queued.
+            uint256 bps = p.value > get(Param.EVIDENCE_SLASH_MAX_BPS) ? get(Param.EVIDENCE_SLASH_MAX_BPS) : p.value;
+            IRegistryGov(registry).governanceSlash(p.target, bps, p.evidenceHash);
+        } else {
+            governor = p.target;
+        }
+        emit Executed(id);
+    }
+
+    function _checkBounds(uint8 param, uint256 value) private pure {
+        (uint256 lo, uint256 hi) = bounds(param);
+        if (value < lo || value > hi) revert OutOfBounds(param, value);
+    }
+
+    /// @dev A relayer must not be able to leave before an ejection or a late-delivery claim can land.
+    function _checkConsistency() private view {
+        uint256 unbond = get(Param.UNBOND_DELAY);
+        if (unbond < get(Param.TIMELOCK_DELAY) + 1 days) revert Inconsistent();
+        if (unbond < get(Param.CLAIM_WINDOW) + get(Param.LATE_GRACE) + get(Param.CHALLENGE_WINDOW_MAX) + 1 days) {
+            revert Inconsistent();
+        }
+    }
+}
