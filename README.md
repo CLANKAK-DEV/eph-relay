@@ -10,11 +10,13 @@ Relayer network and gas tank for ephemeral stealth withdrawals. A token-only ste
 
 ```
 forge build
-forge test                      # 92 tests and 3 invariants
+forge test
 cd client && npm install
-npx tsx --test test/*.test.ts   # client unit tests
-npx tsx scripts/e2e-anvil.ts    # full local run on anvil (Prague), writes docs/GAS.md
+npx tsx --test test/*.test.ts
+npx tsx scripts/e2e-anvil.ts
 ```
+
+forge test runs 92 tests and 3 invariants. The client tests check signing. The e2e script does a full local run on anvil (Prague rules) and writes docs/GAS.md.
 
 The end-to-end script starts its own anvil and generates fresh keys for every actor. It reads no keystore and touches no public network.
 
