@@ -52,7 +52,7 @@ contract Eip8151Test is Base {
     Eip8151Forwarder h;
 
     function _deployStack(bool harness, uint256 checkGas) internal {
-        params = new RelayerParams(gov, bountyPool, 2 days, 30 days);
+        params = new RelayerParams(gov, bountyPool, 2 days, 30 days, false);
         if (harness) {
             h = new Eip8151Forwarder(params, ISignatureTransfer(permit2), checkGas);
             fwd = h;
@@ -63,6 +63,7 @@ contract Eip8151Test is Base {
         tank = new GasTank(address(eph), params, address(fwd), ITwap(address(oracle)));
         fwd.wire(IRegistryView(address(registry)), IGasTank(address(tank)));
         params.wire(address(registry));
+        params.wireTank(address(tank));
         delegate = new StealthDelegate(address(fwd));
         _register(relayer);
         _goLiveEth();
