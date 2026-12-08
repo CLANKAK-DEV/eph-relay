@@ -5,6 +5,10 @@ interface IRegistryGov {
     function governanceSlash(address relayer, uint256 bps, bytes32 evidenceHash) external;
 }
 
+interface ITankGov {
+    function setOracle(address oracle) external;
+}
+
 /// @title RelayerParams
 /// @notice Every value $EPH holders govern, behind a timelock and inside hard bounds written in code.
 ///         Phase 1: the governor is a multisig that only queues what passed a signal vote on eph.money/govern.
@@ -34,7 +38,8 @@ contract RelayerParams {
         SET_GOVERNOR,
         SET_BOUNTY_POOL, // where slashed EPH goes
         GO_LIVE_ETH, // starts ETH credits and the clock for EPH credits; once only
-        SET_EPH_CREDITS // 1 enables EPH credit purchases (only after the delay), 0 disables
+        SET_EPH_CREDITS, // 1 enables EPH credit purchases (only after the delay), 0 disables
+        SET_ORACLE // replaces the gas tank's EPH price oracle. Also switches EPH credits off until a new vote enables them
     }
 
     struct Proposal {
@@ -57,8 +62,13 @@ contract RelayerParams {
     ///         (30 days on mainnet). Immutable, so no vote can shorten it.
     uint256 public immutable ephCreditDelay;
 
+    /// @notice True when this deployment can never sell EPH credits: SET_EPH_CREDITS=1 reverts forever. ETH credits only.
+    bool public immutable ethCreditsOnly;
+
     address public governor;
     address public registry;
+    /// @notice The gas tank, set once by the deployer. SET_ORACLE acts on it.
+    address public tank;
     /// @notice Slashed EPH (minus the claimant reward) is sent here. Changeable only through the timelock.
     address public bountyPool;
     /// @notice 0 until the GO_LIVE_ETH proposal executes; then the timestamp it executed at.
@@ -78,6 +88,7 @@ contract RelayerParams {
     event BountyPoolSet(address pool);
     event EthCreditsLive(uint64 at);
     event EphCreditsSet(bool enabled);
+    event OracleReplaced(address oracle);
 
     error NotGovernor();
     error OutOfBounds(uint8 param, uint256 value);
@@ -90,18 +101,21 @@ contract RelayerParams {
     error EthNotLive();
     error EphCreditsTooEarly();
     error WeakMainnetConfig();
+    error EphCreditsHardClosed();
+    error TankNotWired();
 
     modifier onlyGovernor() {
         if (msg.sender != governor) revert NotGovernor();
         _;
     }
 
-    constructor(address governor_, address bountyPool_, uint256 minTimelock_, uint256 ephCreditDelay_) {
+    constructor(address governor_, address bountyPool_, uint256 minTimelock_, uint256 ephCreditDelay_, bool ethCreditsOnly_) {
         if (bountyPool_ == address(0) || governor_ == address(0)) revert BadTarget();
         if (minTimelock_ < 1 minutes || ephCreditDelay_ < 1 minutes) revert WeakMainnetConfig();
         if (block.chainid == 1 && (minTimelock_ < MAINNET_MIN_TIMELOCK || ephCreditDelay_ < MAINNET_EPH_CREDIT_DELAY)) {
             revert WeakMainnetConfig();
         }
+        ethCreditsOnly = ethCreditsOnly_;
         governor = governor_;
         bountyPool = bountyPool_;
         minTimelock = minTimelock_;
@@ -129,9 +143,15 @@ contract RelayerParams {
         registry = registry_;
     }
 
+    /// @notice One-time link to the gas tank, so SET_ORACLE can act on it. Callable once by the deployer.
+    function wireTank(address tank_) external {
+        if (msg.sender != _deployer || tank != address(0) || tank_ == address(0)) revert AlreadyWired();
+        tank = tank_;
+    }
+
     /// @notice True only when ETH credits are live, the delay has passed and a timelocked vote enabled EPH credits.
     function ephCreditsOpen() public view returns (bool) {
-        return ephCreditsEnabled && ethCreditsLiveAt != 0 && block.timestamp >= uint256(ethCreditsLiveAt) + ephCreditDelay;
+        return !ethCreditsOnly && ephCreditsEnabled && ethCreditsLiveAt != 0 && block.timestamp >= uint256(ethCreditsLiveAt) + ephCreditDelay;
     }
 
     function get(Param p) public view returns (uint256) {
@@ -170,7 +190,12 @@ contract RelayerParams {
         if (kind == Kind.GO_LIVE_ETH && ethCreditsLiveAt != 0) revert AlreadyLive();
         if (kind == Kind.SET_EPH_CREDITS) {
             if (value > 1) revert OutOfBounds(param, value);
+            if (value == 1 && ethCreditsOnly) revert EphCreditsHardClosed();
             if (value == 1 && ethCreditsLiveAt == 0) revert EthNotLive();
+        }
+        if (kind == Kind.SET_ORACLE) {
+            if (tank == address(0)) revert TankNotWired();
+            if (target.code.length == 0) revert BadTarget();
         }
         uint64 eta = uint64(block.timestamp + get(Param.TIMELOCK_DELAY));
         id = keccak256(abi.encode(kind, param, target, value, evidenceHash, ++proposalCount));
@@ -211,8 +236,16 @@ contract RelayerParams {
             if (ethCreditsLiveAt != 0) revert AlreadyLive();
             ethCreditsLiveAt = uint64(block.timestamp);
             emit EthCreditsLive(ethCreditsLiveAt);
+        } else if (p.kind == Kind.SET_ORACLE) {
+            // Fail closed: a new price source never inherits an open EPH credit switch. Enabling again needs its own
+            // timelocked SET_EPH_CREDITS proposal (and in an ethCreditsOnly deployment that can never happen).
+            ITankGov(tank).setOracle(p.target);
+            ephCreditsEnabled = false;
+            emit OracleReplaced(p.target);
+            emit EphCreditsSet(false);
         } else {
             if (p.value == 1) {
+                if (ethCreditsOnly) revert EphCreditsHardClosed();
                 // The one month gate. Checked here, at execution, so a proposal queued early still cannot beat it.
                 if (ethCreditsLiveAt == 0) revert EthNotLive();
                 if (block.timestamp < uint256(ethCreditsLiveAt) + ephCreditDelay) revert EphCreditsTooEarly();
