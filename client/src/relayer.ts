@@ -11,6 +11,7 @@ import {
 import { artifact } from "./abi.js";
 import { Mode, NO_SPONSOR, receiptTypes, type Pull, type Receipt, type Sponsor, type Withdrawal } from "./types.js";
 import { withdrawalDigest } from "./wallet.js";
+import { classifySignerCode, ecrecoverAllowed, RestrictedSignerError } from "./signerClass.js";
 
 const FWD = artifact("StealthForwarder.sol").abi;
 const REG = artifact("RelayerRegistry.sol").abi;
@@ -79,7 +80,16 @@ export class Relayer {
     const sponsored = !!req.sponsor && req.sponsor.integrator !== NO_SPONSOR.integrator;
     // EPH backed vouchers (payIn 1) pay at the rate locked at purchase. A relayer may decline them here.
     const fee = sponsored ? 0n : this.quoteFee(w);
-    return { fee, gas: await this.estimate(req, fee) };
+    // EIP-8151: a stealth account with contract code or an ECDSA-disabled delegation (0xef0101) cannot be verified by
+    // ecrecover on a chain that activated it. Before activation the simulation still succeeds, so only a failed
+    // simulation is turned into the clear error. The gas figure always comes from the simulation, never a constant.
+    const cls = classifySignerCode(await this.pub.getCode({ address: w.stealth }));
+    try {
+      return { fee, gas: await this.estimate(req, fee) };
+    } catch (e) {
+      if (!ecrecoverAllowed(cls)) throw new RestrictedSignerError(w.stealth, cls);
+      throw e;
+    }
   }
 
   /**
