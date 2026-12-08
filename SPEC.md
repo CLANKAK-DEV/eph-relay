@@ -62,6 +62,19 @@ Funds are never custodied. In every mode the tokens go from the stealth address 
 
 There is one withdrawal per transaction. The forwarder sets a transient storage flag (EIP-1153), and a second withdrawal in the same transaction reverts. Without this rule a relayer could batch two stealth addresses into one transaction. That would publish that one party handled both, which is exactly the link the user is avoiding.
 
+**4a. Withdrawal straight into a Privacy Pools deposit**
+
+A stealth address can be emptied into a 0xbow Privacy Pools deposit instead of a public recipient, in one relayed transaction. On Ethereum the Entrypoint is 0x6818809EefCe719E480a7526D76bD3e561526b46 (ERC1967 proxy). For ERC-20 assets the Entrypoint takes deposit(asset, value, precommitment). The relay pulls ERC-20 tokens only, so ETH pools are out of scope here. The USDC pool is 0xb419c2867aB3CBc78921660cB95150d95A94ce86, with a minimum deposit of 25 USDC and a vetting fee of 50 bps (assetConfig read on 8.12.2026).
+
+- The wallet picks a fresh note (nullifier, secret) and computes precommitment = Poseidon(nullifier, secret), as for any Privacy Pools deposit.
+- PrivacyPoolsSink (src/sinks, vendored from 7702-receive) maps params = abi.encode(precommitment, recovery) to a per-payment clone address by CREATE2. recovery is the stealth address itself, so no new public address is linked.
+- The stealth key signs a normal Withdrawal with recipient = sinkAddress(params). Nothing in the signed struct changes.
+- The relayer calls withdrawToSink(w, sig, pull, fee, sponsor, sink, params). The forwarder checks sink.sinkAddress(params) == w.recipient (else SinkMismatch), runs the normal withdrawal (fee, permit, 7702 or Permit2, one per transaction, replay record), then calls sink.settle(params, [token]). The clone approves the Entrypoint and deposits its whole balance under the precommitment. Sponsored withdrawals meter the deposit gas too.
+- A relayer cannot swap the note or the recovery address: other params give another clone address, and changing w.recipient breaks the stealth signature. If the deposit reverts (below minimum, reused precommitment, pool paused), the whole withdrawal reverts and the relayer is not paid, so the request can be retried.
+- Funds briefly sit at the clone inside the same transaction. The clone only ever deposits under its fixed precommitment, or pays out to recovery (refund and ragequit, recovery only). The forwarder still never holds a balance.
+
+What this hides and what it does not. The pool records the clone as depositor, not the stealth address, but the token transfer from the stealth address to the clone is public, so an observer sees "this stealth address went into Privacy Pools". The later pool withdrawal (with an ASP approved proof) is what breaks the link to the user's final address. The vetting fee and the ASP rules of 0xbow apply. Tested on a mainnet fork only (test/PrivacyPoolSink.fork.t.sol); nothing is deployed.
+
 **5. Relayer registry, bond and slashing**
 
 Relayers register with a bond of at least MIN_BOND $EPH (default 1,000,000 EPH, about 0.1% of supply, the same number as the Discord holder threshold; decision 1). Every relayer posts the same bond, ephemeral's own relayer included. In phase 1 admission is closed: only relayers admitted through a timelocked governance action can register. Later ADMISSION_OPEN can be switched on by vote. Exiting has a delay, UNBOND_DELAY (default 7 days). During the delay the bond stays fully slashable. The code enforces that UNBOND_DELAY is longer than both the governance timelock and the longest claim path. So a relayer cannot leave before a fault against it can land.
@@ -192,7 +205,8 @@ All of these live in RelayerParams. Each has hard bounds in code that no vote ca
 - the transient one-per-transaction flag;
 - the metering math;
 - the oracle clamp;
-- the registry's assumption that executions() is authoritative.
+- the registry's assumption that executions() is authoritative;
+- withdrawToSink: the sink address check before the pull, and the external settle call after it.
 
 **9. Phased roadmap**
 
@@ -236,6 +250,8 @@ Decided and applied in code, tests and this spec:
 6. Sepolia deploy approved, with a new testnet-only key and a test token with permit.
 
 Still open:
+
+0. Withdraw into Privacy Pools (section 4a): which sink deployment to use on mainnet, and whether the wallet should offer it before the ASP and vetting fee terms of 0xbow are reviewed.
 
 1. Which address is the mainnet bounty pool (for example a multisig), who controls it, and what it may be spent on. This needs counsel, because it changes how slashed tokens are viewed.
 2. Phase 1 governor: which multisig signers (Sirius plus who)?

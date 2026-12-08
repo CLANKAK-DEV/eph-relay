@@ -16,13 +16,14 @@ npx tsx --test test/*.test.ts
 npx tsx scripts/e2e-anvil.ts
 ```
 
-forge test runs 111 tests plus 3 invariant properties. The client tests check signing. The e2e script does a full local run on anvil (Prague rules) and writes docs/GAS.md.
+forge test runs 129 tests, including 3 invariant properties. 3 more mainnet fork tests are skipped unless MAINNET_FORK_RPC_URL is set. The client tests check signing. The e2e script does a full local run on anvil (Prague rules) and writes docs/GAS.md.
 
 The end-to-end script starts its own anvil and generates fresh keys for every actor. It reads no keystore and touches no public network.
 
 **Layout**
 
 - src/StealthForwarder.sol: signed withdrawals, permit, Permit2 and EIP-7702 pull modes, one withdrawal per transaction
+- src/sinks/: PrivacyPoolsSink and CloneSink (vendored from 7702-receive), for withdrawToSink straight into a 0xbow Privacy Pools deposit (SPEC section 4a)
 - src/StealthDelegate.sol: EIP-7702 delegation target, pull() for the forwarder only
 - src/RelayerRegistry.sol: $EPH bonds, receipts, standing policies, slashing by proof of execution
 - src/GasTank.sol: ETH value credits bought with ETH or $EPH, vouchers, relayer payouts
@@ -32,7 +33,15 @@ The end-to-end script starts its own anvil and generates fresh keys for every ac
 - script/DeploySepolia.s.sol: Sepolia deploy script (refuses any other chain id)
 - script/check-funded.sh, verify-sepolia.sh, run-sepolia.sh: funding check, post-deploy checks, one command run
 - client/scripts/smoke-sepolia.ts: post-deploy end-to-end smoke test
-- client/: viem wallet helpers and a minimal relayer
+- client/: viem wallet helpers and a minimal relayer; client/src/pool.ts builds a withdrawal into a Privacy Pools deposit
+
+**Withdraw into Privacy Pools (fork only)**
+
+```
+MAINNET_FORK_RPC_URL=https://ethereum-rpc.publicnode.com forge test --match-contract PrivacyPoolForkTest -vv
+```
+
+This forks Ethereum, gives a fresh stealth address 1,000 USDC with deal, and runs withdrawToSink through the real Entrypoint 0x6818809EefCe719E480a7526D76bD3e561526b46 into the USDC pool. It sends nothing to any network.
 
 **Launch rules enforced in code**
 

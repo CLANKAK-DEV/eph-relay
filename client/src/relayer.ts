@@ -22,7 +22,16 @@ export type RelayRequest = {
   pull: Pull;
   authorization?: SignedAuthorization; // only for Mode.DELEGATE when the stealth address is not delegated yet
   sponsor?: Sponsor;
+  /** Set for a withdrawal into a sink (for example a Privacy Pools deposit, see pool.ts). Uses withdrawToSink. */
+  sink?: { address: Address; params: Hex };
 };
+
+function call(req: RelayRequest, fee: bigint) {
+  const base = [req.withdrawal, req.stealthSig, req.pull, fee, req.sponsor ?? NO_SPONSOR] as const;
+  return req.sink
+    ? { functionName: "withdrawToSink", args: [...base, req.sink.address, req.sink.params] }
+    : { functionName: "withdraw", args: [...base] };
+}
 
 export type RelayerConfig = {
   forwarder: Address;
@@ -82,8 +91,7 @@ export class Relayer {
     const gas = await this.pub.estimateContractGas({
       address: this.cfg.forwarder,
       abi: FWD,
-      functionName: "withdraw",
-      args: [req.withdrawal, req.stealthSig, req.pull, fee, req.sponsor ?? NO_SPONSOR],
+      ...call(req, fee),
       account: this.wallet.account,
       authorizationList: req.authorization && req.pull.mode === Mode.DELEGATE ? [req.authorization] : undefined,
       maxFeePerGas: fees.maxFeePerGas,
@@ -113,8 +121,7 @@ export class Relayer {
     return this.wallet.writeContract({
       address: this.cfg.forwarder,
       abi: FWD,
-      functionName: "withdraw",
-      args: [w, req.stealthSig, req.pull, fee, req.sponsor ?? NO_SPONSOR],
+      ...call(req, fee),
       gas,
       authorizationList: req.authorization && req.pull.mode === Mode.DELEGATE ? [req.authorization] : undefined,
     } as never);

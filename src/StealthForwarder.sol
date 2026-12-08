@@ -6,6 +6,7 @@ import {ECDSA} from "./lib/ECDSA.sol";
 import {SafeERC20} from "./lib/SafeERC20.sol";
 import {IERC20Permit, ISignatureTransfer} from "./interfaces/IExternal.sol";
 import {RelayerParams} from "./RelayerParams.sol";
+import {IStealthSink} from "./sinks/IStealthSink.sol";
 
 interface IStealthDelegate {
     function pull(address token, address to, uint256 amount) external returns (bool);
@@ -113,6 +114,7 @@ contract StealthForwarder is EIP712 {
     error SponsoredMustBeFree();
     error RelayerNotActive();
     error DelegateFailed();
+    error SinkMismatch();
 
     constructor(RelayerParams params_, ISignatureTransfer permit2_) EIP712("ephemeral StealthForwarder", "1") {
         params = params_;
@@ -153,6 +155,38 @@ contract StealthForwarder is EIP712 {
         returns (bytes32 digest)
     {
         uint256 gasStart = gasleft();
+        digest = _withdraw(w, stealthSig, p, fee, sp);
+        _meter(sp, digest, gasStart);
+    }
+
+    /// @notice Same as withdraw, then forwards what landed at w.recipient through a sink in the same transaction,
+    ///         for example a 0xbow Privacy Pools deposit under the precommitment fixed by `sinkParams`.
+    /// @dev The stealth key signed w.recipient, which must equal sink.sinkAddress(sinkParams). A clone sink derives
+    ///      that address by CREATE2 from its own address and the params, so a relayer that passes another sink or
+    ///      other params gets SinkMismatch, and a sink that lies about the address cannot move funds that already
+    ///      sit at the real clone. If settle reverts, the whole withdrawal reverts and the relayer is not paid.
+    function withdrawToSink(
+        Withdrawal calldata w,
+        bytes calldata stealthSig,
+        Pull calldata p,
+        uint256 fee,
+        Sponsor calldata sp,
+        IStealthSink sink,
+        bytes calldata sinkParams
+    ) external returns (bytes32 digest) {
+        uint256 gasStart = gasleft();
+        if (sink.sinkAddress(sinkParams) != w.recipient) revert SinkMismatch();
+        digest = _withdraw(w, stealthSig, p, fee, sp);
+        address[] memory tokens = new address[](1);
+        tokens[0] = w.token;
+        sink.settle(sinkParams, tokens);
+        _meter(sp, digest, gasStart);
+    }
+
+    function _withdraw(Withdrawal calldata w, bytes calldata stealthSig, Pull calldata p, uint256 fee, Sponsor calldata sp)
+        private
+        returns (bytes32 digest)
+    {
         _once();
         if (block.timestamp < w.notBefore) revert NotYet();
         if (block.timestamp > w.deadline) revert Expired();
@@ -173,9 +207,11 @@ contract StealthForwarder is EIP712 {
         _pull(w, p, fee);
 
         emit Withdrawn(digest, w.stealth, msg.sender, w.token, w.amount, fee, p.mode, sp.integrator);
+    }
 
-        // Metered gas: execution so far plus calldata at 16 gas per byte (an upper bound). Base cost, the
-        // tank's own work and any EIP-7702 authorization are covered by SPONSOR_OVERHEAD_GAS.
+    /// @dev Metered gas: execution so far plus calldata at 16 gas per byte (an upper bound). Base cost, the
+    ///      tank's own work and any EIP-7702 authorization are covered by SPONSOR_OVERHEAD_GAS.
+    function _meter(Sponsor calldata sp, bytes32 digest, uint256 gasStart) private {
         if (sp.integrator != address(0)) tank.settle(sp, digest, msg.sender, gasStart - gasleft() + msg.data.length * 16);
     }
 
