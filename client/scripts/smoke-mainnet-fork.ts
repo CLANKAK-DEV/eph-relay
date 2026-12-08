@@ -5,7 +5,7 @@
  *
  * Uses the REAL $EPH (0xc1A5D2A623C44408553Fe720570530e1710b9F46), the real Permit2 and the real Uniswap v4 EPH pool
  * as price source. Balances are written with anvil_setStorageAt (EPH and WETH balanceOf both sit at slot 3), which only
- * exists on the local fork. The governor is a throwaway key from GOVERNOR_PK. Time is moved with anvil, so the real
+ * exists on the local fork. The governor is the REAL Safe of the deployment (GOVERNOR_ADDR), impersonated by anvil: no key exists for it. Time is moved with anvil, so the real
  * 2 day timelock and the 30 day EPH credit gate are exercised. Refuses to run unless the RPC is 127.0.0.1 or localhost
  * and the node answers anvil_nodeInfo. It can never touch a public network, and it never loads a keystore.
  */
@@ -47,7 +47,8 @@ const ABI = {
   eph: artifact("TestTokens.sol", "TestEPH").abi,
   plain: artifact("TestTokens.sol", "TestPlain").abi,
 };
-const Kind = { SET_PARAM: 0, ADMIT: 1, EJECT: 2, SET_GOVERNOR: 3, SET_BOUNTY_POOL: 4, GO_LIVE_ETH: 5, SET_EPH_CREDITS: 6 } as const;
+const Kind = { SET_PARAM: 0, ADMIT: 1, EJECT: 2, SET_GOVERNOR: 3, SET_BOUNTY_POOL: 4, GO_LIVE_ETH: 5, SET_EPH_CREDITS: 6, SET_ORACLE: 7 } as const;
+type Acct = PrivateKeyAccount | { address: Address; type: "json-rpc" };
 const Param = { LATE_GRACE: 2 } as const;
 const Z32 = ("0x" + "00".repeat(32)) as Hex;
 
@@ -57,8 +58,8 @@ const say = (s: string) => console.log(s);
 
 // Public Sepolia RPCs are load balanced: gas estimation can hit a node one block behind and report a bogus revert.
 // Nothing is broadcast when estimation fails, so retrying the call is safe.
-const walletOf = (a: PrivateKeyAccount) => {
-  const w = createWalletClient({ account: a, chain, transport: http(RPC) });
+const walletOf = (a: Acct) => {
+  const w = createWalletClient({ account: a as never, chain, transport: http(RPC) });
   const write = w.writeContract.bind(w) as (args: unknown) => Promise<Hex>;
   (w as unknown as { writeContract: (args: unknown) => Promise<Hex> }).writeContract = async (args: unknown) => {
     for (let i = 0; ; i++) {
@@ -87,7 +88,7 @@ async function waitUntil(ts: bigint, tick?: () => Promise<void>) {
   }
 }
 
-async function send(who: PrivateKeyAccount, to: Address, abi: Abi, fn: string, args: unknown[], step: string, value = 0n, note = "") {
+async function send(who: Acct, to: Address, abi: Abi, fn: string, args: unknown[], step: string, value = 0n, note = "") {
   const hash = await walletOf(who).writeContract({ address: to, abi, functionName: fn, args, value } as never);
   const rc = await pub.waitForTransactionReceipt({ hash });
   if (rc.status !== "success") throw new Error(`${step}: ${fn} reverted (${hash})`);
@@ -107,16 +108,18 @@ async function expectRevert(p: Promise<unknown>, needle: string, step: string) {
 }
 
 async function main() {
-  const pk = process.env.GOVERNOR_PK as Hex | undefined;
-  if (!pk) throw new Error("GOVERNOR_PK missing (throwaway fork key, set by 20-fork-sim.sh)");
-  const deployer = privateKeyToAccount(pk); // in this file "deployer" is the governor of the fork deployment
+  const govAddr = process.env.GOVERNOR_ADDR as Address | undefined;
+  if (!govAddr) throw new Error("GOVERNOR_ADDR missing (the Safe, set by 20-fork-sim.sh)");
+  const deployer: Acct = { address: govAddr, type: "json-rpc" }; // in this file "deployer" is the governor (the Safe, impersonated on the fork)
   const chainId = await pub.getChainId();
   if (chainId !== 1) throw new Error(`refusing to run: chain id ${chainId} is not the mainnet fork (1)`);
   await (test as unknown as { request: (a: { method: string; params?: unknown[] }) => Promise<unknown> }).request({ method: "anvil_nodeInfo" }); // throws on a public node
   if (dep.chainId !== 1) throw new Error("deployment file is not for chain id 1");
-  if (deployer.address.toLowerCase() !== dep.governor.toLowerCase()) throw new Error("GOVERNOR_PK is not the governor of this deployment");
+  if (deployer.address.toLowerCase() !== dep.governor.toLowerCase()) throw new Error("GOVERNOR_ADDR is not the governor of this deployment");
   if (dep.eph.toLowerCase() !== "0xc1a5d2a623c44408553fe720570530e1710b9f46") throw new Error("deployment does not use the real EPH");
-  for (const k of ["eph", "permit2", "stateView", "params", "forwarder", "registry", "spotSource", "oracle", "tank", "delegate"]) {
+  const ethOnly = await read<boolean>(dep.params, artifact("RelayerParams.sol").abi, "ethCreditsOnly");
+  say(`deployment mode: ${ethOnly ? "ETH credits only (EPH credits hard-closed, no oracle)" : "ETH credits + EPH credits behind the oracle"}`);
+  for (const k of ethOnly ? ["eph", "permit2", "params", "forwarder", "registry", "tank", "delegate"] : ["eph", "permit2", "stateView", "params", "forwarder", "registry", "spotSource", "oracle", "tank", "delegate"]) {
     if ((await pub.getCode({ address: dep[k] as Address })) === undefined) throw new Error(`no code at ${k} ${dep[k]}`);
   }
   const rpcRaw = (method: string, params: unknown[]) => (pub as unknown as { request: (a: { method: string; params: unknown[] }) => Promise<unknown> }).request({ method, params });
@@ -128,11 +131,15 @@ async function main() {
     log.push({ step, note: "anvil storage write (fork only)" });
     say(`ok  ${step}`);
   };
+  await rpcRaw("anvil_impersonateAccount", [deployer.address]);
   await setBal(deployer.address, parseEther("5"));
+  if (((await pub.getCode({ address: deployer.address }))?.length ?? 0) < 4) throw new Error("governor Safe has no code on the fork");
   const bal = await pub.getBalance({ address: deployer.address });
   say(`governor ${deployer.address} balance ${formatEther(bal)} ETH (fork)`);
-  const source = (await read<bigint>(dep.spotSource, artifact("V4SpotSource.sol").abi, "spotWeiPerEph"));
-  say(`real v4 EPH pool spot: ${source} wei per 1e18 EPH`);
+  if (!ethOnly) {
+    const source = (await read<bigint>(dep.spotSource, artifact("V4SpotSource.sol").abi, "spotWeiPerEph"));
+    say(`real v4 EPH pool spot: ${source} wei per 1e18 EPH`);
+  }
 
   const pool = (await read<Address>(dep.params, ABI.params, "bountyPool"));
   const timelock = await read<bigint>(dep.params, ABI.params, "get", [12]);
@@ -181,7 +188,13 @@ async function main() {
   // EPH credits: closed now, must stay closed until live + delay and a timelocked enable.
   const ephDelay = await read<bigint>(dep.params, ABI.params, "ephCreditDelay");
   const alreadyEnabled = await read<boolean>(dep.params, ABI.params, "ephCreditsEnabled");
-  const enable = alreadyEnabled ? undefined : await queue(Kind.SET_EPH_CREDITS, 0, ZERO, 1n, "enable EPH credits");
+  if (ethOnly) {
+    await expectRevert(
+      pub.simulateContract({ address: dep.params, abi: ABI.params, functionName: "queue", args: [Kind.SET_EPH_CREDITS, 0, ZERO, 1n, Z32], account: deployer.address } as never),
+      "EphCreditsHardClosed", "governor tries to queue EPH credits ON in an ETH-only deployment",
+    );
+  }
+  const enable = alreadyEnabled || ethOnly ? undefined : await queue(Kind.SET_EPH_CREDITS, 0, ZERO, 1n, "enable EPH credits");
   if (enable) {
     await waitUntil(enable.eta + 1n);
     if ((await chainNow()) < live + ephDelay) {
@@ -288,6 +301,7 @@ async function main() {
     pub.simulateContract({ address: dep.tank, abi: ABI.tank, functionName: "buyWithEph", args: [integrator.address, 1n, 0n], account: integrator.address } as never),
     "EphCreditsClosed", "buyWithEph while EPH credits are closed",
   );
+  if (!ethOnly) {
   await mint(integrator.address, 5_000_000n * E18, "mint tEPH for the integrator");
   await send(integrator, dep.tEPH, ABI.eph, "approve", [dep.tank, 2n ** 256n - 1n], "integrator approves the tank");
   // build oracle history while waiting for the gate (poke at most every 10 s)
@@ -311,6 +325,49 @@ async function main() {
   await send(integrator, dep.tank, ABI.tank, "buyWithEph", [integrator.address, 2_000_000n * E18, 0n], "integrator buys EPH credits (TWAP minus 30%)");
   await sponsoredWithdrawal(extRelayer, 1, "sponsored by EPH credits (external relayer)");
   await send(extRelayerAcct, dep.tank, ABI.tank, "claim", [], "relayer claims tEPH from the tank");
+
+  // E. The governor replaces the price oracle behind the timelock. EPH credits switch off and stay off until a new vote.
+  {
+    const oldOracle = await read<Address>(dep.tank, ABI.tank, "oracle");
+    const hash = await walletOf(watcher).deployContract({
+      abi: ABI.oracle, bytecode: artifact("SampledTwapOracle.sol").bytecode, args: [dep.spotSource, 60n, 1800n, 7200n, 1000n],
+    } as never);
+    const newOracle = (await pub.waitForTransactionReceipt({ hash })).contractAddress as Address;
+    await expectRevert(
+      pub.simulateContract({ address: dep.tank, abi: ABI.tank, functionName: "setOracle", args: [newOracle], account: watcher.address } as never),
+      "OnlyParams", "setOracle called directly on the tank by a stranger",
+    );
+    await expectRevert(
+      pub.simulateContract({ address: dep.params, abi: ABI.params, functionName: "queue", args: [Kind.SET_ORACLE, 0, newOracle, 0n, Z32], account: watcher.address } as never),
+      "NotGovernor", "a stranger tries to queue SET_ORACLE",
+    );
+    const q = await queue(Kind.SET_ORACLE, 0, newOracle, 0n, "replace the price oracle (SET_ORACLE)");
+    if ((await read<Address>(dep.tank, ABI.tank, "oracle")).toLowerCase() !== oldOracle.toLowerCase()) throw new Error("oracle changed before the timelock");
+    await expectRevert(
+      pub.simulateContract({ address: dep.params, abi: ABI.params, functionName: "execute", args: [q.id], account: watcher.address } as never),
+      "TooEarly", "execute SET_ORACLE before the timelock",
+    );
+    await execAll([q]);
+    if ((await read<Address>(dep.tank, ABI.tank, "oracle")).toLowerCase() !== newOracle.toLowerCase()) throw new Error("oracle not replaced");
+    if (await read<boolean>(dep.params, ABI.params, "ephCreditsOpen")) throw new Error("EPH credits must be closed after an oracle swap");
+    await expectRevert(
+      pub.simulateContract({ address: dep.tank, abi: ABI.tank, functionName: "buyWithEph", args: [integrator.address, 1n, 0n], account: integrator.address } as never),
+      "EphCreditsClosed", "buyWithEph right after the oracle swap",
+    );
+    say(`ok  oracle replaced ${oldOracle} -> ${newOracle}; EPH credits closed until a new timelocked vote`);
+  }
+  } else {
+    await expectRevert(
+      pub.simulateContract({ address: dep.tank, abi: ABI.tank, functionName: "buyWithEph", args: [integrator.address, 1n, 0n], account: integrator.address } as never),
+      "EphCreditsClosed", "buyWithEph in an ETH-only deployment (hard closed)",
+    );
+    const t = await chainNow();
+    await waitUntil(t + BigInt(30 * 86400) + 3600n); // past the 30 day gate: still closed, nothing can open it
+    await expectRevert(
+      pub.simulateContract({ address: dep.tank, abi: ABI.tank, functionName: "buyWithEph", args: [integrator.address, 1n, 0n], account: integrator.address } as never),
+      "EphCreditsClosed", "buyWithEph 30+ days after go-live (ETH-only stays closed)",
+    );
+  }
 
   // ---------------------------------------------------------------- slashing: automatic path, then governance path
   const poolBal = () => tokenBal(dep.tEPH, ABI.eph, pool);
