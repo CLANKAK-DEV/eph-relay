@@ -123,7 +123,14 @@ contract GasTankInvariant is Test {
     MockEPH eph;
 
     function setUp() public {
-        RelayerParams params = new RelayerParams(address(this));
+        vm.warp(1_765_000_000);
+        RelayerParams params = new RelayerParams(address(this), address(0xB0B), 2 days, 30 days);
+        bytes32 live = params.queue(RelayerParams.Kind.GO_LIVE_ETH, 0, address(0), 0, 0);
+        vm.warp(block.timestamp + 2 days);
+        params.execute(live);
+        bytes32 en = params.queue(RelayerParams.Kind.SET_EPH_CREDITS, 0, address(0), 1, 0);
+        vm.warp(block.timestamp + 30 days);
+        params.execute(en);
         FixedTwap twap = new FixedTwap();
         eph = new MockEPH(address(this));
         eph.openTrading();

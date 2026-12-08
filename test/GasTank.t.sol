@@ -10,6 +10,7 @@ contract GasTankTest is Base {
     function setUp() public override {
         super.setUp();
         _register(relayer);
+        _goLiveEth();
         vm.txGasPrice(10 gwei);
     }
 
@@ -21,6 +22,7 @@ contract GasTankTest is Base {
     }
 
     function _buyEph(uint256 ephIn) internal returns (uint256 credits) {
+        _enableEphCredits();
         _seedOracle();
         vm.startPrank(integrator);
         eph.approve(address(tank), type(uint256).max);
@@ -208,6 +210,7 @@ contract GasTankTest is Base {
     }
 
     function test_buyWithEph_slippage() public {
+        _enableEphCredits();
         _seedOracle();
         vm.startPrank(integrator);
         eph.approve(address(tank), type(uint256).max);
@@ -217,6 +220,7 @@ contract GasTankTest is Base {
     }
 
     function test_buyWithEph_dailyCap() public {
+        _enableEphCredits();
         _seedOracle();
         vm.startPrank(integrator);
         eph.approve(address(tank), type(uint256).max);
@@ -228,11 +232,79 @@ contract GasTankTest is Base {
     }
 
     function test_buyWithEph_needsOracleHistory() public {
+        _enableEphCredits();
         vm.startPrank(integrator);
         eph.approve(address(tank), type(uint256).max);
         vm.expectRevert();
         tank.buyWithEph(integrator, 1e18, 0);
         vm.stopPrank();
+    }
+
+    // ------------------------------------------------------------ launch gates (decision 5)
+
+    function test_ephCredits_disabledAtLaunch() public {
+        _seedOracle();
+        vm.startPrank(integrator);
+        eph.approve(address(tank), type(uint256).max);
+        vm.expectRevert(GasTank.EphCreditsClosed.selector);
+        tank.buyWithEph(integrator, 1e18, 0);
+        vm.stopPrank();
+    }
+
+    function test_ephCredits_voteCannotBeatTheOneMonthGate() public {
+        // ETH credits went live in setUp. Queue the enable vote now and try to execute it as soon as the timelock allows.
+        vm.prank(gov);
+        bytes32 id = params.queue(RelayerParams.Kind.SET_EPH_CREDITS, 0, address(0), 1, 0);
+        _skip(2 days);
+        vm.expectRevert(RelayerParams.EphCreditsTooEarly.selector);
+        params.execute(id);
+        _skip(27 days); // 29 days after go-live plus a bit: still early
+        vm.expectRevert(RelayerParams.EphCreditsTooEarly.selector);
+        params.execute(id);
+        _skip(1 days + 1);
+        params.execute(id);
+        assertTrue(params.ephCreditsOpen());
+    }
+
+    function test_ephCredits_cannotQueueEnableBeforeEthLive() public {
+        RelayerParams fresh = new RelayerParams(gov, bountyPool, 2 days, 30 days);
+        vm.prank(gov);
+        vm.expectRevert(RelayerParams.EthNotLive.selector);
+        fresh.queue(RelayerParams.Kind.SET_EPH_CREDITS, 0, address(0), 1, 0);
+    }
+
+    function test_ephCredits_voteCanDisableAgain() public {
+        _buyEph(1_000_000e18);
+        vm.prank(gov);
+        bytes32 id = params.queue(RelayerParams.Kind.SET_EPH_CREDITS, 0, address(0), 0, 0);
+        _skip(2 days);
+        params.execute(id);
+        assertFalse(params.ephCreditsOpen());
+        vm.startPrank(integrator);
+        vm.expectRevert(GasTank.EphCreditsClosed.selector);
+        tank.buyWithEph(integrator, 1e18, 0);
+        vm.stopPrank();
+        // credits already bought stay usable
+        (StealthForwarder.Withdrawal memory w, bytes memory sig, bytes32 d) = _signedPlain(1_000e6);
+        Sponsor memory sp = _sponsor(d, 1, 0.001 ether);
+        vm.prank(relayer);
+        fwd.withdraw(w, sig, _delegatePull(), 0, sp);
+        assertGt(tank.owedEph(relayer), 0);
+    }
+
+    function test_ethCredits_depositBeforeGoLiveReverts() public {
+        RelayerParams p2 = new RelayerParams(gov, bountyPool, 2 days, 30 days);
+        GasTank t2 = new GasTank(address(eph), p2, address(fwd), tank.oracle());
+        vm.prank(integrator);
+        vm.expectRevert(GasTank.EthCreditsNotLive.selector);
+        t2.depositEth{value: 1 ether}(integrator);
+    }
+
+    function test_goLive_onlyOnce_andOnlyViaTimelock() public {
+        vm.prank(gov);
+        vm.expectRevert(RelayerParams.AlreadyLive.selector);
+        params.queue(RelayerParams.Kind.GO_LIVE_ETH, 0, address(0), 0, 0);
+        assertEq(params.ethCreditsLiveAt(), _now());
     }
 
     // ------------------------------------------------------------ refunds and claims

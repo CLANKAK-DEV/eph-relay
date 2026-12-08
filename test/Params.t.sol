@@ -109,6 +109,63 @@ contract ParamsTest is Base {
         assertFalse(params.admitted(relayer));
     }
 
+    function test_constructor_rejectsZeroPoolAndGovernor() public {
+        vm.expectRevert(RelayerParams.BadTarget.selector);
+        new RelayerParams(gov, address(0), 2 days, 30 days);
+        vm.expectRevert(RelayerParams.BadTarget.selector);
+        new RelayerParams(address(0), bountyPool, 2 days, 30 days);
+    }
+
+    function test_mainnet_cannotDeployWithWeakGates() public {
+        vm.chainId(1);
+        vm.expectRevert(RelayerParams.WeakMainnetConfig.selector);
+        new RelayerParams(gov, bountyPool, 1 hours, 30 days);
+        vm.expectRevert(RelayerParams.WeakMainnetConfig.selector);
+        new RelayerParams(gov, bountyPool, 2 days, 7 days);
+        RelayerParams ok = new RelayerParams(gov, bountyPool, 2 days, 30 days);
+        assertEq(ok.ephCreditDelay(), 30 days);
+        assertEq(ok.minTimelock(), 2 days);
+    }
+
+    function test_testnetProfile_shortGates() public {
+        vm.chainId(11155111);
+        RelayerParams t = new RelayerParams(gov, bountyPool, 60, 180);
+        assertEq(t.get(RelayerParams.Param.TIMELOCK_DELAY), 60);
+        (uint256 lo,) = t.bounds(uint8(RelayerParams.Param.TIMELOCK_DELAY));
+        assertEq(lo, 60);
+    }
+
+    function test_timelockCannotGoBelowDeploymentFloor() public {
+        vm.prank(gov);
+        vm.expectRevert();
+        params.queue(RelayerParams.Kind.SET_PARAM, uint8(RelayerParams.Param.TIMELOCK_DELAY), address(0), 1 days, 0);
+    }
+
+    function test_ephCredits_defaultsClosed() public view {
+        assertEq(params.ethCreditsLiveAt(), 0);
+        assertFalse(params.ephCreditsEnabled());
+        assertFalse(params.ephCreditsOpen());
+        assertEq(params.bountyPool(), bountyPool);
+    }
+
+    function test_ephCredits_enableNeedsDelayEvenIfFlagQueuedLate() public {
+        _goLiveEth();
+        uint64 liveAt = params.ethCreditsLiveAt();
+        _skip(29 days);
+        vm.prank(gov);
+        bytes32 id = params.queue(RelayerParams.Kind.SET_EPH_CREDITS, 0, address(0), 1, 0);
+        _skip(2 days); // 31 days after go-live
+        params.execute(id);
+        assertTrue(params.ephCreditsOpen());
+        assertGe(_now(), uint256(liveAt) + 30 days);
+    }
+
+    function test_setEphCredits_valueAboveOneRejected() public {
+        vm.prank(gov);
+        vm.expectRevert();
+        params.queue(RelayerParams.Kind.SET_EPH_CREDITS, 0, address(0), 2, 0);
+    }
+
     function test_wireOnce() public {
         vm.expectRevert(RelayerParams.AlreadyWired.selector);
         params.wire(address(1));

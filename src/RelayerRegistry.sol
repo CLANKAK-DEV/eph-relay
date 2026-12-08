@@ -40,7 +40,6 @@ contract RelayerRegistry is EIP712 {
 
     bytes32 public constant RECEIPT_TYPEHASH =
         keccak256("Receipt(address relayer,bytes32 withdrawal,uint64 relayBy)");
-    address public constant BURN = 0x000000000000000000000000000000000000dEaD;
 
     address public immutable eph;
     RelayerParams public immutable params;
@@ -207,7 +206,7 @@ contract RelayerRegistry is EIP712 {
         uint256 amount = (uint256(r.bond) * bps) / 10_000;
         r.bond -= uint128(amount);
         if (r.exitAt == 0) r.exitAt = uint64(block.timestamp + params.get(RelayerParams.Param.UNBOND_DELAY));
-        if (amount != 0) eph.safeTransfer(BURN, amount);
+        if (amount != 0) eph.safeTransfer(params.bountyPool(), amount);
         emit Ejected(relayer, bps, evidenceHash);
         emit Slashed(relayer, evidenceHash, amount, address(0), 0);
     }
@@ -235,7 +234,7 @@ contract RelayerRegistry is EIP712 {
         r.bond -= uint128(amount);
         uint256 reward = (amount * params.get(RelayerParams.Param.CLAIMANT_REWARD_BPS)) / 10_000;
         if (reward != 0) eph.safeTransfer(msg.sender, reward);
-        if (amount - reward != 0) eph.safeTransfer(BURN, amount - reward);
+        if (amount - reward != 0) eph.safeTransfer(params.bountyPool(), amount - reward);
         emit Slashed(relayer, digest, amount, msg.sender, reward);
     }
 }

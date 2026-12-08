@@ -16,7 +16,7 @@ npx tsx --test test/*.test.ts
 npx tsx scripts/e2e-anvil.ts
 ```
 
-forge test runs 92 tests and 3 invariants. The client tests check signing. The e2e script does a full local run on anvil (Prague rules) and writes docs/GAS.md.
+forge test runs 111 tests plus 3 invariant properties. The client tests check signing. The e2e script does a full local run on anvil (Prague rules) and writes docs/GAS.md.
 
 The end-to-end script starts its own anvil and generates fresh keys for every actor. It reads no keystore and touches no public network.
 
@@ -28,6 +28,27 @@ The end-to-end script starts its own anvil and generates fresh keys for every ac
 - src/GasTank.sol: ETH value credits bought with ETH or $EPH, vouchers, relayer payouts
 - src/RelayerParams.sol: governed parameters, hard bounds, timelock
 - src/oracle/: sampled TWAP and Uniswap v4 spot source
+- src/testnet/: Sepolia only test token with permit (tEPH), a token without permit, a settable price source
+- script/DeploySepolia.s.sol: Sepolia deploy script (refuses any other chain id)
+- script/check-funded.sh, verify-sepolia.sh, run-sepolia.sh: funding check, post-deploy checks, one command run
+- client/scripts/smoke-sepolia.ts: post-deploy end-to-end smoke test
 - client/: viem wallet helpers and a minimal relayer
+
+**Launch rules enforced in code**
+
+- Slashed EPH goes to a bounty pool address that only changes through the timelock. Nothing is burned.
+- ETH credits start only after a timelocked go-live. EPH credits can be enabled only 30 days after that (immutable delay), and on chain id 1 the constructor refuses a shorter delay or a timelock under 2 days.
+- Every relayer, ephemeral's own included, goes through the same admission and posts the same bond.
+
+**Sepolia**
+
+The testnet-only key lives in `.env.sepolia` (gitignored, mode 600). It is the only key used here. Never reuse it anywhere else, and never put an existing keystore next to it.
+
+```
+./script/check-funded.sh
+./script/run-sepolia.sh
+```
+
+check-funded.sh prints the deployer address and balance. run-sepolia.sh refuses to broadcast until the address holds at least 0.06 Sepolia ETH (0.1 recommended). It then deploys, checks the wiring, tries Sourcify verification and runs the smoke test, which takes about 15 minutes of real time because of the timelock and the EPH credit gate. The report is written to docs/SEPOLIA_SMOKE.md.
 
 License: MIT.

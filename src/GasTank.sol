@@ -69,6 +69,8 @@ contract GasTank is EIP712 {
     error RefundPending();
     error RefundNotReady();
     error EthSendFailed();
+    error EthCreditsNotLive();
+    error EphCreditsClosed();
 
     constructor(address eph_, RelayerParams params_, address forwarder_, ITwap oracle_)
         EIP712("ephemeral GasTank", "1")
@@ -82,12 +84,15 @@ contract GasTank is EIP712 {
     // ------------------------------------------------------------------ integrators
 
     function depositEth(address integrator) external payable {
+        if (params.ethCreditsLiveAt() == 0) revert EthCreditsNotLive();
         accounts[integrator].ethCredits += msg.value;
         emit DepositedEth(integrator, msg.value);
     }
 
     /// @notice Buy credits with EPH at the TWAP minus the haircut. minCredits protects the buyer.
     function buyWithEph(address integrator, uint256 ephIn, uint256 minCredits) external returns (uint256 credits) {
+        // Disabled at launch. Opens only after ETH credits were live for ephCreditDelay and a timelocked vote enabled it.
+        if (!params.ephCreditsOpen()) revert EphCreditsClosed();
         uint256 twap = oracle.twapWeiPerEph();
         uint256 haircut = params.get(RelayerParams.Param.EPH_HAIRCUT_BPS);
         credits = FullMath.mulDiv(FullMath.mulDiv(ephIn, twap, 1e18), 10_000 - haircut, 10_000);

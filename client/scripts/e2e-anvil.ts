@@ -81,6 +81,7 @@ async function run() {
   const watcher = await fresh();
   const integrator = await fresh();
   const mainWallet = await fresh("1");
+  const bountyPool = await fresh("0");
   const dw = walletOf(deployer);
 
   const deploy = async (file: string, name: string, args: unknown[] = []) => {
@@ -107,7 +108,7 @@ async function run() {
   await send(deployer, eph.address, eph.abi, "openTrading", []);
   const plain = await deploy("Mocks.sol", "PlainToken");
   const permit2 = await deploy("Permit2.sol", "Permit2");
-  const params = await deploy("RelayerParams.sol", "RelayerParams", [gov.address]);
+  const params = await deploy("RelayerParams.sol", "RelayerParams", [gov.address, bountyPool.address, 2n * 86400n, 30n * 86400n]);
   const fwd = await deploy("StealthForwarder.sol", "StealthForwarder", [params.address, permit2.address]);
   const reg = await deploy("RelayerRegistry.sol", "RelayerRegistry", [eph.address, params.address, fwd.address]);
   const spot = await deploy("Mocks.sol", "MockSpot");
@@ -126,8 +127,12 @@ async function run() {
   // ---------------------------------------------------------------- relayer onboarding
   const q = await send(gov, params.address, params.abi, "queue", [1, 0, relayerAcct.address, 1n, "0x" + "00".repeat(32)]);
   const queuedId = q.logs.find((l) => l.address.toLowerCase() === params.address.toLowerCase())!.topics[1] as Hex;
+  // ETH credits go live through the same timelock (decision 5). EPH credits stay off.
+  const q2 = await send(gov, params.address, params.abi, "queue", [5, 0, ZERO, 0n, "0x" + "00".repeat(32)]);
+  const liveId = q2.logs.find((l) => l.address.toLowerCase() === params.address.toLowerCase())!.topics[1] as Hex;
   await warp(2 * 86400);
   await send(watcher, params.address, params.abi, "execute", [queuedId]);
+  await send(watcher, params.address, params.abi, "execute", [liveId]);
   const BOND = 1_000_000n * 10n ** 18n;
   await send(deployer, eph.address, eph.abi, "transfer", [relayerAcct.address, 10n * BOND]);
   const relayer = new Relayer(pub, walletOf(relayerAcct) as never, {
@@ -165,7 +170,7 @@ async function run() {
     maxFee,
     nonce,
     notBefore: 0n,
-    deadline: t0 + 30n * 86400n,
+    deadline: t0 + 120n * 86400n,
     exclusiveRelayer: ZERO,
     exclusiveUntil: 0n,
   });
@@ -262,14 +267,34 @@ async function run() {
     meter.push(["ETH credits, 7702 first use", rc.gasUsed, charged / rc.effectiveGasPrice]);
   }
   {
-    // EPH credits need an oracle history first
+    // EPH credits are closed at launch: prove it, then enable through the timelock after the 30 day gate.
+    await send(deployer, eph.address, eph.abi, "transfer", [integrator.address, 10n * BOND]);
+    await send(integrator, eph.address, eph.abi, "approve", [tank.address, 2n ** 256n - 1n]);
+    try {
+      await send(integrator, tank.address, tank.abi, "buyWithEph", [integrator.address, 1n, 0n]);
+      throw new Error("EPH credits were open at launch");
+    } catch (e) {
+      if (String(e).includes("open at launch")) throw e;
+      console.log("EPH credits closed at launch: ok");
+    }
+    const q3 = await send(gov, params.address, params.abi, "queue", [6, 0, ZERO, 1n, "0x" + "00".repeat(32)]);
+    const enId = q3.logs.find((l) => l.address.toLowerCase() === params.address.toLowerCase())!.topics[1] as Hex;
+    await warp(3 * 86400);
+    try {
+      await send(watcher, params.address, params.abi, "execute", [enId]);
+      throw new Error("enable passed before the one month gate");
+    } catch (e) {
+      if (String(e).includes("before the one month")) throw e;
+      console.log("enable before the one month gate reverts: ok");
+    }
+    await warp(28 * 86400);
+    await send(watcher, params.address, params.abi, "execute", [enId]);
+    // oracle needs a history first
     for (let i = 0; i < 32; i++) {
       const p = await send(watcher, oracle.address, oracle.abi, "poke", []);
       if (i === 5) row("SampledTwapOracle.poke", p.gasUsed, "keeper, once per minute or less");
       await warp(60);
     }
-    await send(deployer, eph.address, eph.abi, "transfer", [integrator.address, 10n * BOND]);
-    await send(integrator, eph.address, eph.abi, "approve", [tank.address, 2n ** 256n - 1n]);
     const buy = await send(integrator, tank.address, tank.abi, "buyWithEph", [integrator.address, 10n * BOND, 0n]);
     row("GasTank.buyWithEph (TWAP read, rate locked)", buy.gasUsed);
     const stealth = await fresh("0");
@@ -308,7 +333,7 @@ async function run() {
     const ex = await send(watcher, fwd.address, fwd.abi, "withdraw", [w, sig, pull, 500_000n, NO_SPONSOR]);
     row("watcher executes the late withdrawal itself", ex.gasUsed, "earns the fee");
     const sl = await send(watcher, reg.address, reg.abi, "slashLate", [receipt, signature]);
-    row("RelayerRegistry.slashLate", sl.gasUsed, "2% of MIN_BOND, 10% to the prover, rest burned");
+    row("RelayerRegistry.slashLate", sl.gasUsed, "2% of MIN_BOND, 10% to the prover, rest to the bounty pool");
   }
   {
     // censorship challenge against the standing policy. The slash left the bond under MIN_BOND, so the
@@ -326,6 +351,9 @@ async function run() {
     const rc = await pub.waitForTransactionReceipt({ hash: await relayer.submit({ withdrawal: w, stealthSig: sig, pull }, 500_000n) });
     row("relayer answers the challenge in time", rc.gasUsed, "no slash");
   }
+  const poolBal = (await read(eph.address, eph.abi, "balanceOf", [bountyPool.address])) as bigint;
+  if (poolBal !== (BOND * 200n) / 10_000n - (BOND * 200n) / 10_000n / 10n) throw new Error("bounty pool did not receive the slash: " + poolBal);
+  console.log("bounty pool received", poolBal / 10n ** 18n, "EPH from the slash");
   // one call that must fail: two withdrawals in one tx are blocked by construction (tested in Foundry)
 
   writeGasTable();

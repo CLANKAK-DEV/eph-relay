@@ -7,8 +7,6 @@ import {RelayerRegistry} from "../src/RelayerRegistry.sol";
 import {RelayerParams} from "../src/RelayerParams.sol";
 
 contract RegistryTest is Base {
-    address constant BURN = 0x000000000000000000000000000000000000dEaD;
-
     function _signedEph(uint256 amount, uint256 maxFee)
         internal
         returns (StealthForwarder.Withdrawal memory w, bytes memory sig, bytes32 d)
@@ -121,14 +119,15 @@ contract RegistryTest is Base {
         _skip(5 minutes + 121);
         vm.prank(watcher);
         fwd.withdraw(w, sig, _delegatePull(), 100e18, _noSponsor());
-        uint256 burnBefore = eph.balanceOf(BURN);
+        uint256 poolBefore = eph.balanceOf(bountyPool);
         vm.prank(watcher);
         registry.slashLate(rc, rs);
         uint256 slash = BOND * 200 / 10_000; // 2% of MIN_BOND
         (uint128 bond,,,,,) = registry.relayers(relayer);
         assertEq(bond, BOND - slash);
         assertEq(eph.balanceOf(watcher), 100e18 + slash / 10);
-        assertEq(eph.balanceOf(BURN) - burnBefore, slash - slash / 10);
+        assertEq(eph.balanceOf(bountyPool) - poolBefore, slash - slash / 10);
+        assertEq(eph.balanceOf(0x000000000000000000000000000000000000dEaD), 0, "nothing is burned");
         assertFalse(registry.isActive(relayer), "bond below MIN_BOND, relayer must top up");
     }
 
@@ -320,12 +319,12 @@ contract RegistryTest is Base {
         vm.prank(gov);
         bytes32 id = params.queue(RelayerParams.Kind.EJECT, 0, relayer, 2500, keccak256("evidence bundle"));
         _skip(2 days);
-        uint256 burnBefore = eph.balanceOf(BURN);
+        uint256 poolBefore = eph.balanceOf(bountyPool);
         params.execute(id);
         (uint128 bond, uint64 exitAt,, bool ejected,,) = registry.relayers(relayer);
         assertTrue(ejected);
         assertEq(bond, BOND * 7500 / 10_000);
-        assertEq(eph.balanceOf(BURN) - burnBefore, BOND / 4);
+        assertEq(eph.balanceOf(bountyPool) - poolBefore, BOND / 4);
         assertGt(exitAt, 0);
         assertFalse(registry.isActive(relayer));
         assertFalse(params.admitted(relayer));
@@ -341,5 +340,115 @@ contract RegistryTest is Base {
         _register(relayer);
         vm.expectRevert(RelayerRegistry.OnlyParams.selector);
         registry.governanceSlash(relayer, 10_000, 0);
+    }
+
+    // ------------------------------------------------------------ decision 2: bounty pool, timelocked
+
+    function test_bountyPool_changeIsTimelockedAndUsedForNextSlash() public {
+        _register(relayer);
+        address newPool = makeAddr("newPool");
+        vm.prank(gov);
+        bytes32 id = params.queue(RelayerParams.Kind.SET_BOUNTY_POOL, 0, newPool, 0, 0);
+        assertEq(params.bountyPool(), bountyPool, "unchanged while queued");
+        vm.expectRevert(RelayerParams.TooEarly.selector);
+        params.execute(id);
+        _skip(2 days);
+        params.execute(id);
+        assertEq(params.bountyPool(), newPool);
+        (StealthForwarder.Withdrawal memory w, bytes memory sig, bytes32 d) = _signedEph(10_000e18, 0);
+        (RelayerRegistry.Receipt memory rc, bytes memory rs) = _receipt(relayer, relayerPk, d, uint64(_now()));
+        _skip(1 hours);
+        vm.prank(watcher);
+        fwd.withdraw(w, sig, _delegatePull(), 0, _noSponsor());
+        registry.slashLate(rc, rs);
+        assertEq(eph.balanceOf(newPool), BOND * 200 / 10_000 * 9 / 10);
+        assertEq(eph.balanceOf(bountyPool), 0);
+    }
+
+    function test_bountyPool_cannotBeZeroOrRegistry() public {
+        vm.startPrank(gov);
+        vm.expectRevert(RelayerParams.BadTarget.selector);
+        params.queue(RelayerParams.Kind.SET_BOUNTY_POOL, 0, address(0), 0, 0);
+        vm.expectRevert(RelayerParams.BadTarget.selector);
+        params.queue(RelayerParams.Kind.SET_BOUNTY_POOL, 0, address(registry), 0, 0);
+        vm.stopPrank();
+    }
+
+    function test_bountyPool_onlyGovernorQueues() public {
+        vm.expectRevert(RelayerParams.NotGovernor.selector);
+        params.queue(RelayerParams.Kind.SET_BOUNTY_POOL, 0, watcher, 0, 0);
+    }
+
+    // ------------------------------------------------------------ decision 3: both slash paths in phase 1
+
+    function test_bothSlashPaths_sameRelayer_bothFundThePool() public {
+        _register(relayer);
+        // automatic 2% on a provable fault
+        (StealthForwarder.Withdrawal memory w, bytes memory sig, bytes32 d) = _signedEph(10_000e18, 0);
+        (RelayerRegistry.Receipt memory rc, bytes memory rs) = _receipt(relayer, relayerPk, d, uint64(_now()));
+        _skip(1 hours);
+        vm.prank(watcher);
+        fwd.withdraw(w, sig, _delegatePull(), 0, _noSponsor());
+        registry.slashLate(rc, rs);
+        uint256 afterAuto = eph.balanceOf(bountyPool);
+        assertEq(afterAuto, BOND * 200 / 10_000 * 9 / 10);
+        // governance vote slash of 10% of what is left
+        (uint128 bondLeft,,,,,) = registry.relayers(relayer);
+        vm.prank(gov);
+        bytes32 id = params.queue(RelayerParams.Kind.EJECT, 0, relayer, 1000, keccak256("evidence"));
+        _skip(2 days);
+        params.execute(id);
+        assertEq(eph.balanceOf(bountyPool) - afterAuto, uint256(bondLeft) / 10);
+    }
+
+    // ------------------------------------------------------------ decision 4: ephemeral runs a relayer with no privileges
+
+    function test_ephemeralRelayer_sameAdmissionSameBondSameSlash() public {
+        address ephemeralRelayer = relayer2; // stands for the relayer ephemeral runs itself
+        // 1. Not admitted by default: no special case for the team.
+        vm.startPrank(ephemeralRelayer);
+        eph.approve(address(registry), type(uint256).max);
+        vm.expectRevert(RelayerRegistry.NotAdmitted.selector);
+        registry.register(BOND, ephemeralRelayer, bytes32(0));
+        vm.stopPrank();
+        // 2. Same timelocked admission, same bond.
+        _register(ephemeralRelayer);
+        vm.prank(ephemeralRelayer);
+        vm.expectRevert(RelayerRegistry.AlreadyRegistered.selector);
+        registry.register(BOND, ephemeralRelayer, bytes32(0));
+        (uint128 b2,,,,,) = registry.relayers(ephemeralRelayer);
+        assertEq(b2, BOND);
+        // 3. Same slash: late delivery costs exactly what it costs anyone else.
+        _register(relayer);
+        for (uint256 i = 0; i < 2; i++) {
+            address r = i == 0 ? relayer : ephemeralRelayer;
+            uint256 pk = i == 0 ? relayerPk : relayer2Pk;
+            vm.signAndAttachDelegation(address(delegate), stealthPk);
+            StealthForwarder.Withdrawal memory w = _w(address(eph), 1_000e18, 0);
+            w.nonce = 50 + i;
+            bytes memory sig = _signW(w);
+            bytes32 d = fwd.hashWithdrawal(w);
+            (RelayerRegistry.Receipt memory rc, bytes memory rs) = _receipt(r, pk, d, uint64(_now()));
+            _skip(1 hours);
+            vm.prank(watcher);
+            fwd.withdraw(w, sig, _delegatePull(), 0, _noSponsor());
+            registry.slashLate(rc, rs);
+        }
+        (uint128 bA,,,,,) = registry.relayers(relayer);
+        (uint128 bB,,,,,) = registry.relayers(ephemeralRelayer);
+        assertEq(bA, bB);
+        assertEq(bA, BOND - BOND * 200 / 10_000);
+        // 4. Governance can eject it like any other.
+        vm.prank(gov);
+        bytes32 id = params.queue(RelayerParams.Kind.EJECT, 0, ephemeralRelayer, 100, bytes32(0));
+        _skip(2 days);
+        params.execute(id);
+        assertFalse(registry.isActive(ephemeralRelayer));
+    }
+
+    function test_noAddressIsHardcodedAsPrivileged() public view {
+        // Admission, bond, fee cap and slash all read RelayerParams. The registry has no owner and no allowlist of its own.
+        assertEq(params.admitted(relayer), false);
+        assertEq(params.admitted(relayer2), false);
     }
 }

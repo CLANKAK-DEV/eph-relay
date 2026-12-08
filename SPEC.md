@@ -1,6 +1,6 @@
 **ephemeral relay network and gas tank: specification v0.1 (draft, unreviewed)**
 
-Status: draft for review. Code in this repository runs on a local anvil only. Nothing is deployed. No independent security review has happened yet. Mainnet happens only after a security review and a separate, explicit go from Sirius.
+Status: draft for review, v0.2 (applies Sirius's decisions of 8.12.2026, section 11). The code runs on a local anvil and has a ready Sepolia deploy script and smoke test (docs/SEPOLIA_SMOKE.md exists only after a real Sepolia run). Nothing is deployed on mainnet. No independent security review has happened yet. Mainnet happens only after a security review and a separate, explicit go from Sirius.
 
 ---
 
@@ -30,8 +30,9 @@ This spec removes H5 without ephemeral ever holding user funds:
 | StealthDelegate | EIP-7702 delegation target for a stealth address. One function, pull(), callable only by the forwarder. Works with any ERC-20. |
 | RelayerRegistry | $EPH bonds, standing relay policies, signed Receipts, slashing. |
 | GasTank | Integrator prepaid gas credits in ETH value, bought with ETH or with $EPH. Pays relayers for sponsored withdrawals. |
-| RelayerParams | Every governed number, with hard bounds in code and a timelock. |
+| RelayerParams | Every governed number, with hard bounds in code and a timelock. Also holds the bounty pool address, the ETH credits go-live time and the EPH credits switch. |
 | SampledTwapOracle, V4SpotSource | Time-weighted $EPH price for credit purchases only. |
+| src/testnet/ | Sepolia only: a test ERC-20 with permit standing in for $EPH (tEPH), a test token without permit, a settable price source. Never used on mainnet. |
 | client/ (TypeScript, viem) | Wallet signing helpers and a minimal relayer: validate, simulate, sign Receipt, submit. |
 
 **4. Withdrawal path for token-only stealth addresses**
@@ -63,7 +64,7 @@ There is one withdrawal per transaction. The forwarder sets a transient storage 
 
 **5. Relayer registry, bond and slashing**
 
-Relayers register with a bond of at least MIN_BOND $EPH (default 1,000,000 EPH, about 0.1% of supply). In phase 1 admission is closed: only relayers admitted through a timelocked governance action can register. Later ADMISSION_OPEN can be switched on by vote. Exiting has a delay, UNBOND_DELAY (default 7 days). During the delay the bond stays fully slashable. The code enforces that UNBOND_DELAY is longer than both the governance timelock and the longest claim path. So a relayer cannot leave before a fault against it can land.
+Relayers register with a bond of at least MIN_BOND $EPH (default 1,000,000 EPH, about 0.1% of supply, the same number as the Discord holder threshold; decision 1). Every relayer posts the same bond, ephemeral's own relayer included. In phase 1 admission is closed: only relayers admitted through a timelocked governance action can register. Later ADMISSION_OPEN can be switched on by vote. Exiting has a delay, UNBOND_DELAY (default 7 days). During the delay the bond stays fully slashable. The code enforces that UNBOND_DELAY is longer than both the governance timelock and the longest claim path. So a relayer cannot leave before a fault against it can land.
 
 A relayer makes promises in two forms:
 
@@ -74,7 +75,7 @@ A relayer makes promises in two forms:
 
 | Fault | Evidence | Who can trigger | Penalty (defaults) |
 |---|---|---|---|
-| Failure to relay a signed request | The relayer's signed Receipt, plus the forwarder's record that the withdrawal executed after relayBy + LATE_GRACE. Late execution by the relayer itself also counts. | Anyone, within CLAIM_WINDOW (default 1 day) after relayBy | LIVENESS_SLASH_BPS of MIN_BOND (2%, so 20,000 EPH). CLAIMANT_REWARD_BPS (10%) of that goes to the prover, the rest is burned to 0x...dEaD. |
+| Failure to relay a signed request | The relayer's signed Receipt, plus the forwarder's record that the withdrawal executed after relayBy + LATE_GRACE. Late execution by the relayer itself also counts. | Anyone, within CLAIM_WINDOW (default 1 day) after relayBy | LIVENESS_SLASH_BPS of MIN_BOND (2%, so 20,000 EPH). CLAIMANT_REWARD_BPS (10%) of that goes to the prover, the rest goes to the bounty pool (decision 2). Nothing is burned. |
 | Censorship against a published policy | challenge() posts the full signed withdrawal on-chain against relayer R. The registry checks R's policy (token offered, fee at least minFeeBps, deadline leaves the full window). The window is frozen at challenge time. Proof is the forwarder's record that it executed after challenge time + window + LATE_GRACE. | Anyone. Post from an address not linked to the stealth owner. | Same as above |
 | Front-running | Not slashable, because it cannot hurt the user: the recipient and the fee cap are signed. Another relayer executing first only takes the fee, and the exclusive window covers the accepting relayer. | n/a | n/a |
 | Linking: batching stealth addresses | Prevented in code (one withdrawal per transaction). | n/a | n/a |
@@ -83,12 +84,16 @@ A relayer makes promises in two forms:
 
 **Griefing analysis.** Could a user set up a relayer to be slashed? The user would sign a withdrawal, get a Receipt, make the withdrawal unexecutable until relayBy passes, then make it executable again and execute it late. The only ways to block it are to move the tokens out (that needs gas or another relayer, and then the withdrawal fails for good) or to send the tokens in late. Mitigations:
 
-- Relayers simulate before signing a Receipt and keep relayBy short (the client default is 120 s).
+- **Both slash paths stay in phase 1 (decision 3).** The automatic path is the 2% liveness slash above, proven by execution. The governance path is a timelocked EJECT proposal that slashes up to EVIDENCE_SLASH_MAX_BPS. Both pay the same bounty pool. The tests run both against the same relayer.
+
+**ephemeral's own relayer (decision 4).** ephemeral runs one relayer as one of several. It has no privileges: it goes through the same timelocked admission, posts the same MIN_BOND, is slashed by the same two paths, and no contract contains an address with special rights. It must never be the only relayer. A test registers an "ephemeral" relayer next to another one and checks that bond, slash and ejection are identical.
+
+Relayers simulate before signing a Receipt and keep relayBy short (the client default is 120 s).
 - The claimant reward is capped at 50% of a small liveness slash, so a griefer spends more than they earn.
 - Each (withdrawal, relayer) pair can be slashed only once.
 - Governance can lower LIVENESS_SLASH_BPS if griefing appears.
 
-Residual risk: a determined griefer who accepts losing money can still cost a relayer 2% of MIN_BOND per attempt. This is an open question in section 11.
+Residual risk: a determined griefer who accepts losing money can still cost a relayer 2% of MIN_BOND per attempt. Sirius chose to keep the automatic slash in phase 1 (decision 3). It stays a watch item: if griefing shows up on Sepolia or later, LIVENESS_SLASH_BPS can be lowered through the timelock.
 
 **6. Relayer fee and gas tank credits**
 
@@ -108,7 +113,7 @@ Voucher(address integrator, bytes32 withdrawal, uint256 maxChargeWei, uint256 ma
 **Credits are denominated in ETH value (wei) and never change after purchase.** There are two backings:
 
 - **ETH credits.** 1 wei of ETH buys 1 wei of credit. The relayer is paid in ETH. This is the default for integrators who do not want token exposure.
-- **EPH credits.** Credits are bought with $EPH at the oracle TWAP minus EPH_HAIRCUT_BPS (default 30%). The $EPH stays in the tank, and the rate is locked per account. Spending c credits pays the relayer c × reserve / credits $EPH. The tank can therefore never owe more $EPH than it holds, and an invariant test checks this across 4,096 random calls. The relayer carries the price move after purchase. The haircut is its buffer, and the voucher says payIn = 1 up front, so a relayer can decline EPH-paid work when the price has fallen more than the haircut.
+- **EPH credits (disabled at launch, decision 5).** Credits are bought with $EPH at the oracle TWAP minus EPH_HAIRCUT_BPS (default 30%). The $EPH stays in the tank, and the rate is locked per account. Spending c credits pays the relayer c × reserve / credits $EPH. The tank can therefore never owe more $EPH than it holds, and an invariant test checks this across 4,096 random calls. **Launch gate, enforced on-chain.** EPH credit purchases revert (EphCreditsClosed) until all three hold: ETH credits are live (a timelocked GO_LIVE_ETH proposal executed, which also starts ETH deposits), at least ephCreditDelay has passed since then (30 days on mainnet), and a timelocked SET_EPH_CREDITS proposal enabled them. ephCreditDelay is an immutable set at deployment, and on chain id 1 the RelayerParams constructor refuses anything below 30 days (and a timelock floor below 2 days). A proposal queued early cannot beat the gate, because the check also runs at execution. A later vote can switch EPH credits off again; credits already bought stay usable. The relayer carries the price move after purchase. The haircut is its buffer, and the voucher says payIn = 1 up front, so a relayer can decline EPH-paid work when the price has fallen more than the haircut.
 
 **How $EPH is priced, and the risks.** The price is read only at the moment of an EPH credit purchase, never during a withdrawal. The official pool is Uniswap v4 with no oracle hook, so no TWAP exists on-chain today. SampledTwapOracle builds one:
 
@@ -126,7 +131,7 @@ Risks, stated plainly:
 
 **7. What $EPH holders govern**
 
-All of these live in RelayerParams. Each has hard bounds in code that no vote can cross, and every change waits TIMELOCK_DELAY (default and minimum 2 days).
+All of these live in RelayerParams. Each has hard bounds in code that no vote can cross, and every change waits TIMELOCK_DELAY (default and minimum 2 days on mainnet; the Sepolia profile uses 60 s so a full test run takes minutes).
 
 | Parameter | Default | Hard bounds |
 |---|---|---|
@@ -145,6 +150,10 @@ All of these live in RelayerParams. Each has hard bounds in code that no vote ca
 | TIMELOCK_DELAY | 2 days | 2 to 30 days |
 | CHALLENGE_WINDOW_MAX | 1 h | 1 min to 1 day |
 | ADMIT, EJECT (per relayer) | n/a | EJECT slash at most EVIDENCE_SLASH_MAX_BPS |
+| Bounty pool address (SET_BOUNTY_POOL) | set at deployment | any non-zero address except the registry, 2 day timelock |
+| GO_LIVE_ETH (ETH credits start) | not live | one time only, 2 day timelock |
+| SET_EPH_CREDITS (on or off) | off | on only after live + 30 days, 2 day timelock; off any time |
+| ephCreditDelay | 30 days | immutable, cannot be shortened by any vote |
 
 **Path from signal votes to on-chain votes.**
 
@@ -189,11 +198,11 @@ All of these live in RelayerParams. Each has hard bounds in code that no vote ca
 
 | Phase | What | Exit criteria |
 |---|---|---|
-| 0, done 7.12 | Contracts, 92 Foundry tests plus 3 invariants, local anvil end-to-end run, gas table | All green, docs/GAS.md generated |
-| 1, Sepolia | Deploy with a new throwaway testnet key, a test token with no value standing in for $EPH, one ephemeral relayer and one external relayer, public addresses and an explorer guide | Real 7702 and permit withdrawals on Sepolia, a slash drill, all numbers published |
+| 0, done 8.12 | Contracts, 111 Foundry tests plus 3 invariant properties, local anvil end-to-end run, gas table, Sepolia deploy script and smoke test (rehearsed on a local chain with Sepolia's chain id) | All green, docs/GAS.md generated |
+| 1, Sepolia (approved 8.12) | Deploy with a new testnet-only key and a test token with permit standing in for $EPH. The smoke test registers one ephemeral relayer and one external relayer with the same bond, runs permit, 7702 and sponsored withdrawals, shows EPH credits closed then opened through the timelock gate, and slashes by both paths | docs/SEPOLIA_SMOKE.md with every transaction linked on Etherscan |
 | 2, SDK | Opt-in "withdraw without gas" in @ephmoney/stealth-receive and the extension, wallet-side random delays, Tor/OHTTP transport | Two wallets or dApps test it on Sepolia |
 | 3, security review | Independent review with a named reviewer and a public report, bug bounty for the relay contracts, fixes tracked in the open | Report published; nothing critical left open |
-| 4, mainnet limited | Only after phase 3 and Sirius's explicit go. Closed admission (2 to 5 relayers), low caps, ETH credits first, EPH credits after the oracle has run for a month | No incidents for 30 days |
+| 4, mainnet limited | Only after phase 3 and Sirius's explicit go. Closed admission (2 to 5 relayers), low caps, ETH credits first. EPH credits stay off until one month after ETH credits go live, enforced on-chain (section 6) | No incidents for 30 days |
 | 5, open | ADMISSION_OPEN by holder vote, phase 2 then phase 3 governance | Votes executed through the timelock |
 
 **10. Toward Monero and Zcash level privacy: what this changes and what it does not**
@@ -215,12 +224,19 @@ Honest gaps:
 
 Claim we can make after phase 1: "On Ethereum, ephemeral removes the gas funding link between your wallet and your stealth addresses." We do not claim parity with Monero or Zcash.
 
-**11. Open questions for Sirius**
+**11. Decisions (Sirius, 8.12.2026) and open items**
 
-1. MIN_BOND default 1,000,000 EPH. That is the same as the holder Discord threshold, which is simple to explain. Too high for outside relayers, or right?
-2. Slashed $EPH: burn (current code, simplest and neutral) or send to a public bug bounty pool? A pool reads better but brings fee-like optics, so burn is recommended.
-3. Is the griefing residual (section 5) acceptable at a 2% liveness slash, or should phase 1 use only governance slashing plus policy challenges?
-4. Phase 1 governor: which multisig signers (you plus who)?
-5. Should ephemeral run a relayer itself in phase 1? Recommended yes, as one of several, never the only one.
-6. EPH credits: launch them on Sepolia now, but on mainnet only after ETH credits have run for a month?
-7. Legal: who confirms the relayer and tank classification in Estonia before phase 4?
+Decided and applied in code, tests and this spec:
+
+1. External relayer bond is 1,000,000 EPH, the same number as the Discord holder threshold. It stays a governed parameter inside the hard bounds.
+2. Slashed $EPH go to a bounty pool address. The address is a parameter changeable only through the 2 day timelock. Nothing is burned.
+3. Phase 1 slashing works both ways: the automatic 2% slash on a provable fault, and the governance vote slash.
+4. ephemeral runs its own relayer as one of several, with no privileges and the same bond.
+5. EPH credits are disabled at launch and can be enabled only one month after ETH credits go live, enforced on-chain through a timestamp gate and the timelock.
+6. Sepolia deploy approved, with a new testnet-only key and a test token with permit.
+
+Still open:
+
+1. Which address is the mainnet bounty pool (for example a multisig), who controls it, and what it may be spent on. This needs counsel, because it changes how slashed tokens are viewed.
+2. Phase 1 governor: which multisig signers (Sirius plus who)?
+3. Legal: who confirms the relayer and tank classification in Estonia before phase 4?

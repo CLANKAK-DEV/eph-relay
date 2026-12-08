@@ -28,6 +28,7 @@ abstract contract Base is Test {
     address launcher = makeAddr("launcher");
     address recipient = makeAddr("recipient");
     address watcher = makeAddr("watcher");
+    address bountyPool = makeAddr("bountyPool");
 
     uint256 stealthPk = 0xA11CE;
     address stealth;
@@ -55,7 +56,7 @@ abstract contract Base is Test {
         noret = new NoReturnToken();
         permit2 = deployCode("Permit2.sol:Permit2");
 
-        params = new RelayerParams(gov);
+        params = new RelayerParams(gov, bountyPool, 2 days, 30 days);
         fwd = new StealthForwarder(params, ISignatureTransfer(permit2));
         registry = new RelayerRegistry(address(eph), params, fwd);
         spot = new MockSpot();
@@ -94,6 +95,22 @@ abstract contract Base is Test {
         vm.prank(gov);
         bytes32 id = params.queue(RelayerParams.Kind.ADMIT, 0, who, 1, bytes32(0));
         _skip(2 days);
+        params.execute(id);
+    }
+
+    /// @dev Timelocked GO_LIVE_ETH. ETH credits (deposits) work only after this.
+    function _goLiveEth() internal {
+        vm.prank(gov);
+        bytes32 id = params.queue(RelayerParams.Kind.GO_LIVE_ETH, 0, address(0), 0, bytes32(0));
+        _skip(2 days);
+        params.execute(id);
+    }
+
+    /// @dev Timelocked SET_EPH_CREDITS=1, executed after the one month gate.
+    function _enableEphCredits() internal {
+        vm.prank(gov);
+        bytes32 id = params.queue(RelayerParams.Kind.SET_EPH_CREDITS, 0, address(0), 1, bytes32(0));
+        _skip(30 days);
         params.execute(id);
     }
 

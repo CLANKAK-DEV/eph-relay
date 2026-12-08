@@ -31,7 +31,10 @@ contract RelayerParams {
         SET_PARAM,
         ADMIT,
         EJECT,
-        SET_GOVERNOR
+        SET_GOVERNOR,
+        SET_BOUNTY_POOL, // where slashed EPH goes
+        GO_LIVE_ETH, // starts ETH credits and the clock for EPH credits; once only
+        SET_EPH_CREDITS // 1 enables EPH credit purchases (only after the delay), 0 disables
     }
 
     struct Proposal {
@@ -43,11 +46,24 @@ contract RelayerParams {
         uint64 eta;
     }
 
-    uint256 public constant MIN_TIMELOCK = 2 days;
     uint256 public constant BPS = 10_000;
+    /// @dev On Ethereum mainnet the constructor refuses anything weaker than these.
+    uint256 public constant MAINNET_MIN_TIMELOCK = 2 days;
+    uint256 public constant MAINNET_EPH_CREDIT_DELAY = 30 days;
+
+    /// @notice Shortest timelock this deployment can ever have (2 days on mainnet, shorter only on testnets).
+    uint256 public immutable minTimelock;
+    /// @notice Time that must pass after ETH credits go live before EPH credits can be enabled
+    ///         (30 days on mainnet). Immutable, so no vote can shorten it.
+    uint256 public immutable ephCreditDelay;
 
     address public governor;
     address public registry;
+    /// @notice Slashed EPH (minus the claimant reward) is sent here. Changeable only through the timelock.
+    address public bountyPool;
+    /// @notice 0 until the GO_LIVE_ETH proposal executes; then the timestamp it executed at.
+    uint64 public ethCreditsLiveAt;
+    bool public ephCreditsEnabled;
     address private immutable _deployer;
     uint256 public proposalCount;
 
@@ -59,6 +75,9 @@ contract RelayerParams {
     event Executed(bytes32 indexed id);
     event Cancelled(bytes32 indexed id);
     event ParamSet(uint8 indexed param, uint256 value);
+    event BountyPoolSet(address pool);
+    event EthCreditsLive(uint64 at);
+    event EphCreditsSet(bool enabled);
 
     error NotGovernor();
     error OutOfBounds(uint8 param, uint256 value);
@@ -66,14 +85,27 @@ contract RelayerParams {
     error TooEarly();
     error AlreadyWired();
     error Inconsistent();
+    error BadTarget();
+    error AlreadyLive();
+    error EthNotLive();
+    error EphCreditsTooEarly();
+    error WeakMainnetConfig();
 
     modifier onlyGovernor() {
         if (msg.sender != governor) revert NotGovernor();
         _;
     }
 
-    constructor(address governor_) {
+    constructor(address governor_, address bountyPool_, uint256 minTimelock_, uint256 ephCreditDelay_) {
+        if (bountyPool_ == address(0) || governor_ == address(0)) revert BadTarget();
+        if (minTimelock_ < 1 minutes || ephCreditDelay_ < 1 minutes) revert WeakMainnetConfig();
+        if (block.chainid == 1 && (minTimelock_ < MAINNET_MIN_TIMELOCK || ephCreditDelay_ < MAINNET_EPH_CREDIT_DELAY)) {
+            revert WeakMainnetConfig();
+        }
         governor = governor_;
+        bountyPool = bountyPool_;
+        minTimelock = minTimelock_;
+        ephCreditDelay = ephCreditDelay_;
         _deployer = msg.sender;
         _values[uint8(Param.MIN_BOND)] = 1_000_000e18;
         _values[uint8(Param.UNBOND_DELAY)] = 7 days;
@@ -87,7 +119,7 @@ contract RelayerParams {
         _values[uint8(Param.EPH_CREDIT_CAP_PER_DAY)] = 1 ether;
         _values[uint8(Param.ADMISSION_OPEN)] = 0;
         _values[uint8(Param.SPONSOR_OVERHEAD_GAS)] = 60_000;
-        _values[uint8(Param.TIMELOCK_DELAY)] = MIN_TIMELOCK;
+        _values[uint8(Param.TIMELOCK_DELAY)] = minTimelock_;
         _values[uint8(Param.CHALLENGE_WINDOW_MAX)] = 1 hours;
     }
 
@@ -97,12 +129,17 @@ contract RelayerParams {
         registry = registry_;
     }
 
+    /// @notice True only when ETH credits are live, the delay has passed and a timelocked vote enabled EPH credits.
+    function ephCreditsOpen() public view returns (bool) {
+        return ephCreditsEnabled && ethCreditsLiveAt != 0 && block.timestamp >= uint256(ethCreditsLiveAt) + ephCreditDelay;
+    }
+
     function get(Param p) public view returns (uint256) {
         return _values[uint8(p)];
     }
 
     /// @notice Hard bounds. No vote can move a value outside these.
-    function bounds(uint8 p) public pure returns (uint256 lo, uint256 hi) {
+    function bounds(uint8 p) public view returns (uint256 lo, uint256 hi) {
         if (p == uint8(Param.MIN_BOND)) return (10_000e18, 50_000_000e18);
         if (p == uint8(Param.UNBOND_DELAY)) return (3 days, 60 days);
         if (p == uint8(Param.LATE_GRACE)) return (30, 1 hours);
@@ -115,7 +152,7 @@ contract RelayerParams {
         if (p == uint8(Param.EPH_CREDIT_CAP_PER_DAY)) return (0, 100 ether);
         if (p == uint8(Param.ADMISSION_OPEN)) return (0, 1);
         if (p == uint8(Param.SPONSOR_OVERHEAD_GAS)) return (21_000, 200_000);
-        if (p == uint8(Param.TIMELOCK_DELAY)) return (MIN_TIMELOCK, 30 days);
+        if (p == uint8(Param.TIMELOCK_DELAY)) return (minTimelock, 30 days);
         if (p == uint8(Param.CHALLENGE_WINDOW_MAX)) return (1 minutes, 1 days);
         revert OutOfBounds(p, 0);
     }
@@ -128,6 +165,13 @@ contract RelayerParams {
         if (kind == Kind.SET_PARAM) _checkBounds(param, value);
         if (kind == Kind.ADMIT && value > 1) revert OutOfBounds(param, value);
         if (kind == Kind.EJECT && value > get(Param.EVIDENCE_SLASH_MAX_BPS)) revert OutOfBounds(param, value);
+        if (kind == Kind.SET_BOUNTY_POOL && (target == address(0) || target == registry)) revert BadTarget();
+        if (kind == Kind.SET_GOVERNOR && target == address(0)) revert BadTarget();
+        if (kind == Kind.GO_LIVE_ETH && ethCreditsLiveAt != 0) revert AlreadyLive();
+        if (kind == Kind.SET_EPH_CREDITS) {
+            if (value > 1) revert OutOfBounds(param, value);
+            if (value == 1 && ethCreditsLiveAt == 0) revert EthNotLive();
+        }
         uint64 eta = uint64(block.timestamp + get(Param.TIMELOCK_DELAY));
         id = keccak256(abi.encode(kind, param, target, value, evidenceHash, ++proposalCount));
         proposals[id] = Proposal(kind, param, target, value, evidenceHash, eta);
@@ -158,13 +202,28 @@ contract RelayerParams {
             // Re-check the cap at execution time: the cap may have been lowered while queued.
             uint256 bps = p.value > get(Param.EVIDENCE_SLASH_MAX_BPS) ? get(Param.EVIDENCE_SLASH_MAX_BPS) : p.value;
             IRegistryGov(registry).governanceSlash(p.target, bps, p.evidenceHash);
-        } else {
+        } else if (p.kind == Kind.SET_GOVERNOR) {
             governor = p.target;
+        } else if (p.kind == Kind.SET_BOUNTY_POOL) {
+            bountyPool = p.target;
+            emit BountyPoolSet(p.target);
+        } else if (p.kind == Kind.GO_LIVE_ETH) {
+            if (ethCreditsLiveAt != 0) revert AlreadyLive();
+            ethCreditsLiveAt = uint64(block.timestamp);
+            emit EthCreditsLive(ethCreditsLiveAt);
+        } else {
+            if (p.value == 1) {
+                // The one month gate. Checked here, at execution, so a proposal queued early still cannot beat it.
+                if (ethCreditsLiveAt == 0) revert EthNotLive();
+                if (block.timestamp < uint256(ethCreditsLiveAt) + ephCreditDelay) revert EphCreditsTooEarly();
+            }
+            ephCreditsEnabled = p.value == 1;
+            emit EphCreditsSet(ephCreditsEnabled);
         }
         emit Executed(id);
     }
 
-    function _checkBounds(uint8 param, uint256 value) private pure {
+    function _checkBounds(uint8 param, uint256 value) private view {
         (uint256 lo, uint256 hi) = bounds(param);
         if (value < lo || value > hi) revert OutOfBounds(param, value);
     }
