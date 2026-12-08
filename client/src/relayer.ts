@@ -131,6 +131,13 @@ export class Relayer {
     const erc20 = [{ type: "function", name: "approve", stateMutability: "nonpayable", inputs: [{ type: "address" }, { type: "uint256" }], outputs: [{ type: "bool" }] }] as const;
     const h1 = await this.wallet.writeContract({ address: eph, abi: erc20, functionName: "approve", args: [this.cfg.registry, bond] } as never);
     await this.pub.waitForTransactionReceipt({ hash: h1 });
+    // Public RPCs sit behind load balancers: wait until the node we simulate on also sees the allowance.
+    const allowanceAbi = [{ type: "function", name: "allowance", stateMutability: "view", inputs: [{ type: "address" }, { type: "address" }], outputs: [{ type: "uint256" }] }] as const;
+    for (let i = 0; i < 15; i++) {
+      const a = (await this.pub.readContract({ address: eph, abi: allowanceAbi, functionName: "allowance", args: [this.address, this.cfg.registry] } as never)) as bigint;
+      if (a >= bond) break;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
     const h2 = await this.wallet.writeContract({ address: this.cfg.registry, abi: REG, functionName: "register", args: [bond, this.address, metaHash] } as never);
     return this.pub.waitForTransactionReceipt({ hash: h2 });
   }
