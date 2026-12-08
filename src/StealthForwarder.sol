@@ -110,6 +110,9 @@ contract StealthForwarder is EIP712 {
     error Exclusive();
     error AlreadyExecuted();
     error BadSigner();
+    /// @dev The stealth address holds contract code or an ECDSA-disabled delegation (0xef0101). On a chain with EIP-8151
+    ///      ecrecover returns nothing for such an account, so its ECDSA signature cannot be checked by this contract.
+    error SignerCodeRestricted(address stealth);
     error FeeTooHigh();
     error SponsoredMustBeFree();
     error RelayerNotActive();
@@ -183,6 +186,25 @@ contract StealthForwarder is EIP712 {
         _meter(sp, digest, gasStart);
     }
 
+    /// @dev The one place that verifies the stealth key's signature. No gas amount is hardcoded anywhere on this path.
+    function _recoverStealth(bytes32 digest, bytes calldata sig) internal view virtual returns (address) {
+        return ECDSA.recoverRaw(digest, sig);
+    }
+
+    /// @dev EIP-8151 class check on raw code (EXTCODECOPY does not follow a delegation): empty code and exactly
+    ///      0xef0100 plus 20 bytes pass, everything else, including 0xef0101 plus 20 bytes, is restricted.
+    function _isRestrictedCode(address a) internal view returns (bool) {
+        bytes memory c = _rawCode(a);
+        if (c.length == 0) return false;
+        if (c.length != 23) return true;
+        return !(c[0] == 0xef && c[1] == 0x01 && c[2] == 0x00);
+    }
+
+    /// @dev Raw account code as stored in state, a delegation indicator is returned as is, not followed.
+    function _rawCode(address a) internal view virtual returns (bytes memory) {
+        return a.code;
+    }
+
     function _withdraw(Withdrawal calldata w, bytes calldata stealthSig, Pull calldata p, uint256 fee, Sponsor calldata sp)
         private
         returns (bytes32 digest)
@@ -201,7 +223,15 @@ contract StealthForwarder is EIP712 {
 
         digest = hashWithdrawal(w);
         if (executions[digest].at != 0) revert AlreadyExecuted();
-        if (ECDSA.recover(digest, stealthSig) != w.stealth) revert BadSigner();
+        address signer = _recoverStealth(digest, stealthSig);
+        if (signer != w.stealth) {
+            if (signer == address(0)) {
+                // Nothing came back. Say why when the claimed stealth account is of a class EIP-8151 rejects.
+                if (_isRestrictedCode(w.stealth)) revert SignerCodeRestricted(w.stealth);
+                revert ECDSA.BadSignature();
+            }
+            revert BadSigner();
+        }
         executions[digest] = Execution(uint64(block.timestamp), msg.sender);
 
         _pull(w, p, fee);
