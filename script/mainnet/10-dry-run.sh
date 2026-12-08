@@ -2,11 +2,12 @@
 # DRY RUN. Simulates DeployMainnet.s.sol against live mainnet state. Sends nothing, signs nothing, needs no key or password.
 set -euo pipefail
 . "$(dirname "$0")/00-common.sh"
-need DEPLOYER_ADDRESS GOVERNOR BOUNTY_POOL
+need DEPLOYER_ADDRESS GOVERNOR BOUNTY_POOL ETH_ONLY
 addr_ok "$DEPLOYER_ADDRESS"; addr_ok "$GOVERNOR"; addr_ok "$BOUNTY_POOL"
 [ "$(cast chain-id --rpc-url "$MAINNET_RPC_URL")" = "1" ] || { echo "RPC is not Ethereum mainnet"; exit 1; }
+"$(dirname "$0")/05-check-safe.sh"
 OUT=deployments/mainnet-dryrun.json
-GOVERNOR=$GOVERNOR BOUNTY_POOL=$BOUNTY_POOL OUT_FILE=$OUT \
+GOVERNOR=$GOVERNOR BOUNTY_POOL=$BOUNTY_POOL ETH_ONLY=$ETH_ONLY OUT_FILE=$OUT \
   forge script script/DeployMainnet.s.sol --rpc-url "$MAINNET_RPC_URL" --sender "$DEPLOYER_ADDRESS" 2>&1 | rg -v 'lint|│|╰|├|note:|^\s*$' | tee /tmp/eph-relay-dryrun.log
 echo
 python3 - <<'PY'

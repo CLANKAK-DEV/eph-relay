@@ -24,7 +24,11 @@ interface IERC20Meta {
 ///
 /// Required env (no defaults, on purpose: both are Sirius's decisions):
 ///   GOVERNOR     address that queues every governed change (SPEC section 7). Should be a different address than the deployer.
-///   BOUNTY_POOL  address that receives slashed $EPH. Not the registry.
+///   BOUNTY_POOL  address that receives slashed $EPH. Not the registry. May equal GOVERNOR (one Safe for both, Sirius's call).
+///   ETH_ONLY     true: deploy with ETH credits only. EPH credits are hard-closed for the life of this deployment
+///                (immutable flag in RelayerParams), no price source or oracle is deployed, the tank gets oracle = address(0).
+///                false: deploy V4SpotSource + SampledTwapOracle; EPH credits stay closed until a timelocked vote after the 30 day gate.
+///                No default, on purpose: this is Sirius's decision.
 /// Optional env:
 ///   OUT_FILE     where the addresses are written (default deployments/mainnet.json)
 ///
@@ -52,29 +56,38 @@ contract DeployMainnet is Script {
         address governor = vm.envAddress("GOVERNOR");
         address pool = vm.envAddress("BOUNTY_POOL");
         require(governor != address(0) && pool != address(0), "GOVERNOR and BOUNTY_POOL must be set");
+        bool ethOnly = vm.envBool("ETH_ONLY");
+        require(governor.code.length > 0, "GOVERNOR must be a contract (the Safe), not an EOA");
 
         // Pre-flight: every external dependency must be the real thing before a single transaction is sent.
         require(EPH.code.length > 0 && keccak256(bytes(IERC20Meta(EPH).symbol())) == keccak256("EPH"), "EPH token check failed");
         require(IERC20Meta(EPH).totalSupply() == 1_000_000_000e18, "EPH supply check failed");
         require(PERMIT2.code.length > 0, "Permit2 not found");
         require(STATE_VIEW.code.length > 0, "v4 StateView not found");
-        (uint160 sqrtP,,,) = IStateView(STATE_VIEW).getSlot0(EPH_POOL_ID);
-        require(sqrtP > 0, "EPH v4 pool not initialised under this pool id");
+        if (!ethOnly) {
+            (uint160 sqrtP,,,) = IStateView(STATE_VIEW).getSlot0(EPH_POOL_ID);
+            require(sqrtP > 0, "EPH v4 pool not initialised under this pool id");
+        }
 
         vm.startBroadcast();
         address deployer = msg.sender;
-        require(governor != pool, "GOVERNOR and BOUNTY_POOL must differ");
+        require(deployer != governor, "deployer must not be the governor");
 
-        RelayerParams params = new RelayerParams(governor, pool, TIMELOCK, EPH_DELAY);
+        RelayerParams params = new RelayerParams(governor, pool, TIMELOCK, EPH_DELAY, ethOnly);
         StealthForwarder fwd = new StealthForwarder(params, ISignatureTransfer(PERMIT2));
         RelayerRegistry registry = new RelayerRegistry(EPH, params, fwd);
-        V4SpotSource source = new V4SpotSource(IStateView(STATE_VIEW), EPH_POOL_ID);
-        SampledTwapOracle oracle = new SampledTwapOracle(
-            ISpotSource(address(source)), ORACLE_MIN_INTERVAL, ORACLE_WINDOW, ORACLE_MAX_STALE, ORACLE_MAX_STEP_BPS
-        );
+        V4SpotSource source;
+        SampledTwapOracle oracle;
+        if (!ethOnly) {
+            source = new V4SpotSource(IStateView(STATE_VIEW), EPH_POOL_ID);
+            oracle = new SampledTwapOracle(
+                ISpotSource(address(source)), ORACLE_MIN_INTERVAL, ORACLE_WINDOW, ORACLE_MAX_STALE, ORACLE_MAX_STEP_BPS
+            );
+        }
         GasTank tank = new GasTank(EPH, params, address(fwd), ITwap(address(oracle)));
         fwd.wire(IRegistryView(address(registry)), IGasTank(address(tank)));
         params.wire(address(registry));
+        params.wireTank(address(tank));
         StealthDelegate delegate = new StealthDelegate(address(fwd));
         vm.stopBroadcast();
 
@@ -86,10 +99,18 @@ contract DeployMainnet is Script {
         require(!params.ephCreditsOpen() && params.ethCreditsLiveAt() == 0, "gates must start closed");
         require(params.get(RelayerParams.Param.ADMISSION_OPEN) == 0, "admission must start closed");
         require(params.minTimelock() == TIMELOCK && params.ephCreditDelay() == EPH_DELAY, "timelock config");
-        require(source.spotWeiPerEph() > 0, "spot source returns zero");
+        require(params.tank() == address(tank), "params.tank");
+        require(params.ethCreditsOnly() == ethOnly, "ethCreditsOnly flag");
+        if (ethOnly) {
+            require(address(tank.oracle()) == address(0) && address(source) == address(0), "ETH-only must have no oracle");
+        } else {
+            require(address(tank.oracle()) == address(oracle), "tank.oracle");
+            require(source.spotWeiPerEph() > 0, "spot source returns zero");
+        }
 
         string memory k = "deployment";
         vm.serializeUint(k, "chainId", block.chainid);
+        vm.serializeBool(k, "ethCreditsOnly", ethOnly);
         vm.serializeAddress(k, "deployer", deployer);
         vm.serializeAddress(k, "governor", governor);
         vm.serializeAddress(k, "bountyPool", pool);
@@ -116,6 +137,7 @@ contract DeployMainnet is Script {
         console2.log("oracle   ", address(oracle));
         console2.log("tank     ", address(tank));
         console2.log("delegate ", address(delegate));
-        console2.log("spot wei per 1e18 EPH", source.spotWeiPerEph());
+        console2.log("ETH credits only:", ethOnly);
+        if (!ethOnly) console2.log("spot wei per 1e18 EPH", source.spotWeiPerEph());
     }
 }
