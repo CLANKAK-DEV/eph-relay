@@ -31,6 +31,7 @@ cp script/mainnet/env.example .env.mainnet-kit      # fill in DEPLOYER_ADDRESS a
 ./script/mainnet/05-check-safe.sh   # read only: the Safe has code, threshold 2, the 3 owners, no modules, no guard
 ./script/mainnet/10-dry-run.sh      # forge script without --broadcast against live mainnet, prints gas and ETH cost
 ./script/mainnet/20-fork-sim.sh     # local anvil fork, real EPH, real Permit2, real v4 pool, full smoke test
+                                  # uses ETH_ONLY from .env.mainnet-kit (false = Variant 2); SIM_VARIANTS="false true" runs both variants
 ./script/mainnet/30-print-broadcast.sh   # prints the broadcast command, runs nothing
 ```
 

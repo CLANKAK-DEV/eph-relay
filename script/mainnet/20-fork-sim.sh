@@ -4,11 +4,13 @@
 # Needs no key, no keystore and no password. Takes a few minutes. The REAL Safe (GOVERNOR = BOUNTY_POOL in .env.mainnet-kit) is the
 # governor of the fork deployment: anvil impersonates it, so no signer key exists or is needed. On mainnet the same calls are
 # Safe transactions that 2 of the 3 signers approve; the contracts only see msg.sender == the Safe.
-# Runs both variants (ETH credits only, then ETH + EPH credits with the oracle); SIM_VARIANTS=true or SIM_VARIANTS=false runs one.
+# By default runs the variant chosen in .env.mainnet-kit (ETH_ONLY, default false = Variant 2, Sirius 9.12.2026), the same one as the
+# dry run and the broadcast command. SIM_VARIANTS="false true" runs both variants, SIM_VARIANTS=true runs only the ETH-only one.
 set -euo pipefail
 . "$(dirname "$0")/00-common.sh"
 if [ -z "${ETH_ONLY_RUN:-}" ]; then
-  for m in ${SIM_VARIANTS:-true false}; do ETH_ONLY_RUN=$m "$0"; done
+  need ETH_ONLY
+  for m in ${SIM_VARIANTS:-$ETH_ONLY}; do ETH_ONLY_RUN=$m "$0"; done
   exit 0
 fi
 need GOVERNOR BOUNTY_POOL
@@ -35,5 +37,5 @@ d = json.load(open('broadcast/DeployMainnet.s.sol/1/run-latest.json'))
 tot = sum(int(r['gasUsed'], 16) for r in d['receipts'])
 print(f"fork deployment: {len(d['receipts'])} transactions, {tot:,} gas used in total")
 PY
-(cd client && GOVERNOR_ADDR=$GOVERNOR FORK_RPC_URL=$LOCAL_RPC npx tsx scripts/smoke-mainnet-fork.ts)
+(cd client && GOVERNOR_ADDR=$GOVERNOR FORK_RPC_URL=$LOCAL_RPC EXPECT_ETH_ONLY=$ETH_ONLY_RUN npx tsx scripts/smoke-mainnet-fork.ts)
 echo "Fork simulation finished. Only the local anvil fork was written to; it is shut down now."
