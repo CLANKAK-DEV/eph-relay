@@ -31,6 +31,7 @@ cp script/mainnet/env.example .env.mainnet-kit      # fill in DEPLOYER_ADDRESS a
 ./script/mainnet/05-check-safe.sh   # read only: the Safe has code, threshold 2, the 3 owners, no modules, no guard
 ./script/mainnet/10-dry-run.sh      # forge script without --broadcast against live mainnet, prints gas and ETH cost
 ./script/mainnet/20-fork-sim.sh     # local anvil fork, real EPH, real Permit2, real v4 pool, full smoke test
+                                  # uses ETH_ONLY from .env.mainnet-kit (false = Variant 2); SIM_VARIANTS="false true" runs both variants
 ./script/mainnet/30-print-broadcast.sh   # prints the broadcast command, runs nothing
 ```
 
@@ -69,6 +70,8 @@ Never use treasury, eph_treasury, eph_deployer, canary, aga-deployer or pq-measu
 - Caveat: this is today's mainnet gas schedule. Sepolia already charges about 6 times more for contract creation. If mainnet adopts that schedule before you deploy, multiply by 6 and redo the dry run.
 - The fork simulation now uses the REAL Safe as governor and bounty pool (anvil impersonates it, no key exists). Both variants passed. Common: both relayers bond 1,000,000 EPH, EIP-2612 permit withdrawal, EIP-7702 withdrawal with WETH, ETH-credit sponsored withdrawal, automatic slash and governance slash into the bounty pool. ETH_ONLY=true also proves: queueing EPH credits ON reverts EphCreditsHardClosed, buyWithEph reverts EphCreditsClosed right away and 30 days after go-live. ETH_ONLY=false also proves: EPH purchases after the 30 day gate against the real v4 pool TWAP, an EPH-sponsored withdrawal, and SET_ORACLE (stranger reverts NotGovernor / OnlyParams, early execute reverts TooEarly, after the timelock the oracle changes and EPH credits are closed again). Balances of EPH and WETH are anvil storage writes. The fork runs Prague rules.
 - Real mainnet: the Safe's transactions to RelayerParams are Safe transactions with 2 of 3 signatures. The contracts only see msg.sender == the Safe, which is what the simulation exercises. The 2 of 3 signing itself is not simulated.
+
+**Admit the first relayers at deploy time (optional).** `INITIAL_RELAYERS=0xAAA...,0xBBB... ./script/mainnet/...` makes the deploy script call `RelayerParams.admitInitial` (deployer only, at most 5 addresses) before `wire()`. `wire()` closes it for good, so after the deploy only a timelocked ADMIT or EJECT changes the list. These relayers can call `RelayerRegistry.register` right after the deploy, no 2 day wait. Do not list them again in `RELAYERS` for `60-safe-batch.sh` (queue refuses an already admitted address). Leave `INITIAL_RELAYERS` unset for the old behaviour.
 
 **After the deploy (separate governor transactions, each waits the 2 day timelock)**
 

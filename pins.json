@@ -1,6 +1,6 @@
 {
   "comment": "Expected runtime code of the eph-relay contracts. maskedCodehash = keccak256(runtime code with immutable slots zeroed). Checked by scripts/pins-check.sh.",
-  "sourceCommit": "9d4a82ef8938bea946aefeda197346138997d628",
+  "sourceCommit": "79b0bf674ba0719874394a7247d3ae71d0e63e56",
   "build": {
     "evmVersion": "prague",
     "viaIR": true,
@@ -9,54 +9,58 @@
   "contracts": {
     "params": {
       "name": "RelayerParams",
-      "bytes": 6626,
+      "bytes": 7301,
       "immutableRanges": [
         [
-          437,
+          402,
           32
         ],
         [
-          1674,
+          1022,
           32
         ],
         [
-          3999,
+          2259,
           32
         ],
         [
-          4062,
+          4580,
           32
         ],
         [
-          4736,
+          4643,
           32
         ],
         [
-          4823,
+          5317,
           32
         ],
         [
-          5066,
+          5404,
           32
         ],
         [
-          5312,
+          5647,
           32
         ],
         [
-          5370,
+          5893,
           32
         ],
         [
-          5546,
+          5951,
           32
         ],
         [
-          6145,
+          6127,
+          32
+        ],
+        [
+          6726,
           32
         ]
       ],
-      "maskedCodehash": "0xf9ba492296aad8e01a9b0517d32f5ef7d95896a63f792bc049cf3830e9bf8242",
+      "maskedCodehash": "0xaf21c8dcf5508c1be8db48635d4236a170e0c7523a759477c98e6a1c32cd3087",
       "compiler": "0.8.28+commit.7893614a"
     },
     "forwarder": {
@@ -112,7 +116,7 @@
           32
         ]
       ],
-      "maskedCodehash": "0x94498b3b3991d180ba58d0ea8f6dbe65f9b803e2b83bf64da59555ee2d691c85",
+      "maskedCodehash": "0xd637163457a455243b377c009f20f03382f6e9673e6f1a001b0bc74aa9f363ce",
       "compiler": "0.8.28+commit.7893614a"
     },
     "registry": {
@@ -208,7 +212,7 @@
           32
         ]
       ],
-      "maskedCodehash": "0x3ed205da4e11164f0bef3af1e678d73fe7da0cb903e2e2725500f7d117d41fd4",
+      "maskedCodehash": "0x3429649e1645c918411d981bbbd6095dfaddca7ee40be7edf03e58c7b4ff4656",
       "compiler": "0.8.28+commit.7893614a"
     },
     "tank": {
@@ -276,7 +280,7 @@
           32
         ]
       ],
-      "maskedCodehash": "0x4d67353abe1759cad6899aa806f1a3ea8c587c3c2a14e16ed9f7eb5f49d5a936",
+      "maskedCodehash": "0x1a1561ad5c6acbd98ee77d1b5113b25f2d5730b816989f8b5048474ebc1ef461",
       "compiler": "0.8.28+commit.7893614a"
     },
     "delegate": {

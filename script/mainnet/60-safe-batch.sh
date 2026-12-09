@@ -2,6 +2,7 @@
 # READ ONLY. Builds the Safe transactions for the Safe UI "Transaction Builder" (JSON batch, to + value + calldata). Sends nothing.
 #   RELAYERS="0xAAA... 0xBBB..." ./script/mainnet/60-safe-batch.sh queue     > safe-queue.json     # run right after the deploy
 #   RELAYERS="0xAAA... 0xBBB..." ./script/mainnet/60-safe-batch.sh execute   > safe-execute.json   # run 2 days later, same RELAYERS, same order
+# List here only relayers that were NOT admitted at deploy time through INITIAL_RELAYERS (queue refuses an already admitted one).
 # queue:   ADMIT for each relayer, then GO_LIVE_ETH (starts ETH credits and the 30 day clock for EPH credits). Each waits the 2 day timelock.
 # execute: params.execute(id) for the same proposals. Anyone may call execute; the Safe may do it too. The ids are computed
 #          from the proposal counter and checked against the chain (eta must exist and have passed), so a wrong order fails here.
@@ -9,7 +10,7 @@
 set -euo pipefail
 . "$(dirname "$0")/00-common.sh"
 MODE=${1:?usage: 60-safe-batch.sh queue|execute}
-need RELAYERS
+RELAYERS=${RELAYERS:-}   # may be empty when every relayer was admitted at deploy time (INITIAL_RELAYERS): then the batch is only GO_LIVE_ETH
 F=${DEPLOYMENT:-deployments/mainnet.json}
 [ -f "$F" ] || { echo "no $F (run the deploy first)" >&2; exit 1; }
 R=$MAINNET_RPC_URL
@@ -25,6 +26,9 @@ for r in relayers:
     assert re.fullmatch(r"0x[0-9a-fA-F]{40}", r), f"not an address: {r}"
 assert len(set(x.lower() for x in relayers)) == len(relayers), "duplicate relayer"
 assert cast("chain-id", "--rpc-url", R) == "1", "RPC is not mainnet"
+if mode == "queue":
+    for r in relayers:
+        assert cast("call", params, "admitted(address)(bool)", r, "--rpc-url", R) == "false", f"{r} is already admitted (INITIAL_RELAYERS?): remove it from RELAYERS"
 Z32 = "0x" + "00" * 32
 ADMIT, GO_LIVE_ETH = 1, 5
 props = [(ADMIT, 0, r, 1, f"admit relayer {r}") for r in relayers] + [(GO_LIVE_ETH, 0, "0x0000000000000000000000000000000000000000", 0, "go live: ETH credits")]
