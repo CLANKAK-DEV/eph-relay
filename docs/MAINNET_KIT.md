@@ -1,5 +1,7 @@
 **eph-relay mainnet deploy kit (draft, run by Sirius himself)**
 
+**Decision 9.12.2026: Sirius chose Variant 2 (ETH_ONLY=false): oracle deployed, EPH credits closed at launch, the Safe can open them later by timelocked vote. Sirius explicitly waived the independent security review on 9 Dec 2026. This is his decision, not a review result; the forge tests, the Sepolia run and the fork simulations are not a review.**
+
 Status: prepared 8.12.2026. Nothing is deployed on mainnet. No transaction was signed or sent for this kit. The dry run and the fork simulation read mainnet and write only to a local anvil. SPEC.md still says mainnet happens only after an independent security review and a separate explicit go from Sirius. The kit is the mechanism, not the go.
 
 **What gets deployed**
@@ -18,7 +20,7 @@ Since 8.12.2026 the tank's oracle is no longer immutable. The governor can repla
 | Timelock, EPH credit delay | 2 days, 30 days | the minimum the RelayerParams constructor accepts on chain id 1 |
 | Oracle | poke every 60 s, window 30 min, stale after 2 h, step clamp 10% | SPEC section 6 |
 | GOVERNOR, BOUNTY_POOL | 0x52411Ff527c9d9F8d7EC84Aa553D287328111C09 (both) | Sirius's 2-of-3 Safe, signers 0x5311674481Df1dB9Ab5c4696032a4D16be5B9459, 0x8bbF58E326788788352Bb34C81A8a0b3b55Ef0ae, 0x1391e829D075dE84175744ca258525c8B9fc9BF3. Read-only check 8.12.2026: has code, VERSION 1.5.0, threshold 2, owners exactly those 3, nonce 0, no modules, no guard. `05-check-safe.sh` repeats this and stops the dry run, the broadcast printout and the post-deploy check on any mismatch |
-| ETH_ONLY | required env, no default | Sirius decides (see decision 3) |
+| ETH_ONLY | false | decided by Sirius 9.12.2026 (Variant 2) |
 
 Everything starts closed: relayer admission closed (only admitted relayers may register), ETH credits not live, EPH credits closed for at least 30 days after ETH credits go live. The script aborts when any of this is not true after deploy.
 
@@ -32,15 +34,28 @@ cp script/mainnet/env.example .env.mainnet-kit      # fill in DEPLOYER_ADDRESS a
 ./script/mainnet/30-print-broadcast.sh   # prints the broadcast command, runs nothing
 ```
 
-Then the one broadcast, from your Mac, with a fresh keystore (create it first: `cast wallet import relay-deployer --interactive`, paste a NEW key, then `cast wallet address --account relay-deployer` gives DEPLOYER_ADDRESS):
+Then the one broadcast, from your Mac, with a fresh keystore (create it first: `cast wallet import relay-deployer --interactive`, paste a NEW key, then `cast wallet address --account relay-deployer` gives DEPLOYER_ADDRESS). Fund it with 0.02 ETH first (the deploy uses about 9.5M gas: 0.0007 ETH at 0.07 gwei, 0.048 ETH at 5 gwei):
 
 ```
-GOVERNOR=0x52411Ff527c9d9F8d7EC84Aa553D287328111C09 BOUNTY_POOL=0x52411Ff527c9d9F8d7EC84Aa553D287328111C09 ETH_ONLY=true|false \
+export ETHERSCAN_API_KEY=...   # your own key, never committed
+GOVERNOR=0x52411Ff527c9d9F8d7EC84Aa553D287328111C09 BOUNTY_POOL=0x52411Ff527c9d9F8d7EC84Aa553D287328111C09 ETH_ONLY=false \
 forge script script/DeployMainnet.s.sol:DeployMainnet \
   --rpc-url https://ethereum-rpc.publicnode.com \
   --account relay-deployer --sender $DEPLOYER_ADDRESS \
-  --broadcast --slow
+  --broadcast --slow --verify --verifier etherscan --chain mainnet --etherscan-api-key $ETHERSCAN_API_KEY
 ```
+
+If it stops half way, add `--resume` to the same command; do not start over. If `--verify` fails for some contract, `./script/mainnet/50-etherscan-verify.sh` verifies from deployments/mainnet.json.
+
+**Safe transactions after the deploy** (read-only generators, they send nothing; output is a JSON batch for the Safe UI Transaction Builder: to = RelayerParams, value 0, data = calldata; 2 of 3 signers sign):
+
+```
+RELAYERS="0xRELAYER1 0xRELAYER2" ./script/mainnet/60-safe-batch.sh queue   > safe-queue.json     # ADMIT each relayer + GO_LIVE_ETH
+# after 2 days, same RELAYERS in the same order:
+RELAYERS="0xRELAYER1 0xRELAYER2" ./script/mainnet/60-safe-batch.sh execute > safe-execute.json   # execute(id) for each; refuses before the timelock passed
+```
+
+The relayers post their own 1,000,000 EPH bond (RelayerRegistry.register, after they are admitted); the Safe pays no bond. `65-test-safe-batch-on-fork.sh` applies exactly these batches on a mainnet fork (Safe impersonated) and passed on 9.12.2026.
 
 After it: `./script/mainnet/40-post-deploy-check.sh` (read only), `./script/mainnet/50-etherscan-verify.sh` (needs ETHERSCAN_API_KEY, no signing), commit deployments/mainnet.json.
 
@@ -76,7 +91,7 @@ Suggested order, every step needs your separate yes: ADMIT the relayers, lower E
 6. Funding. The deployer needs gas ETH (suggest 0.02 ETH at today's price, 0.1 ETH if gas is above 5 gwei or Sepolia pricing arrives). Each relayer needs 1,000,000 EPH for its bond plus gas ETH. Who supplies ephemeral's own relayer bond is your decision; this kit moves no EPH.
 7. Which relayers to ADMIT first and from which addresses. Admission is closed at launch.
 8. Timing: when to GO_LIVE_ETH, since it starts the 30 day clock for EPH credits.
-9. Review gate. SPEC says no mainnet before an independent security review and your separate go. The forge tests, the invariant tests, the Sepolia run and this fork run are not a review.
+9. Review gate. SPEC says no mainnet before an independent security review and your separate go. Sirius explicitly waived the independent review on 9 Dec 2026. The forge tests, the invariant tests, the Sepolia run and this fork run are not a review.
 10. Legal: SPEC open item 3 (relayer and tank classification in Estonia and the EU) is not closed.
 11. Privacy Pools sinks (SPEC section 4a, open item 0) are not part of this deploy.
 12. Etherscan source verification needs your ETHERSCAN_API_KEY on your Mac (the one on the box is not copied into the kit).
