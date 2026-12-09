@@ -146,6 +146,35 @@ async function main() {
   const BOND = await read<bigint>(dep.params, ABI.params, "get", [0]);
   say(`timelock ${timelock}s, bond ${BOND / E18} tEPH, bounty pool ${pool}`);
 
+  // ---------------------------------------------------------------- launch state and stranger checks (before anything is queued)
+  {
+    const must = (c: boolean, m: string) => { if (!c) throw new Error(`launch state: ${m}`); say(`ok  launch state: ${m}`); };
+    must((await read<string>(dep.params, ABI.params, "governor")).toLowerCase() === govAddr.toLowerCase(), "params.governor is the Safe");
+    must((await read<string>(dep.params, ABI.params, "bountyPool")).toLowerCase() === govAddr.toLowerCase(), "params.bountyPool is the Safe");
+    must((await read<bigint>(dep.params, ABI.params, "minTimelock")) === 172800n && timelock === 172800n, "timelock is 2 days (floor and active value)");
+    must((await read<bigint>(dep.params, ABI.params, "ephCreditDelay")) === 2592000n, "EPH credit delay is 30 days");
+    must((await read<bigint>(dep.params, ABI.params, "ethCreditsLiveAt")) === 0n, "ETH credits not live yet");
+    must(!(await read<boolean>(dep.params, ABI.params, "ephCreditsEnabled")) && !(await read<boolean>(dep.params, ABI.params, "ephCreditsOpen")), "EPH credits closed (not enabled, not open)");
+    must(!(await read<boolean>(dep.params, ABI.params, "ethCreditsOnly")), "ethCreditsOnly is false (Variant 2)");
+    must((await read<bigint>(dep.params, ABI.params, "get", [10])) === 0n, "relayer admission closed");
+    must((await read<string>(dep.tank, ABI.tank, "oracle")).toLowerCase() === dep.oracle.toLowerCase(), "tank.oracle is the deployed TWAP oracle");
+    must((await read<string>(dep.params, ABI.params, "tank")).toLowerCase() === dep.tank.toLowerCase(), "params.tank is wired");
+    const stranger = privateKeyToAccount(generatePrivateKey());
+    await setBal(stranger.address, parseEther("1"));
+    const sim = (to: Address, abi: Abi, fn: string, args: unknown[]) => pub.simulateContract({ address: to, abi, functionName: fn, args, account: stranger.address } as never);
+    await expectRevert(sim(dep.params, ABI.params, "queue", [Kind.ADMIT, 0, stranger.address, 1n, Z32]), "NotGovernor", "stranger queues ADMIT (himself)");
+    await expectRevert(sim(dep.params, ABI.params, "queue", [Kind.GO_LIVE_ETH, 0, ZERO, 0n, Z32]), "NotGovernor", "stranger queues GO_LIVE_ETH");
+    await expectRevert(sim(dep.params, ABI.params, "queue", [Kind.SET_EPH_CREDITS, 0, ZERO, 1n, Z32]), "NotGovernor", "stranger queues SET_EPH_CREDITS");
+    await expectRevert(sim(dep.params, ABI.params, "queue", [Kind.SET_GOVERNOR, 0, stranger.address, 0n, Z32]), "NotGovernor", "stranger queues SET_GOVERNOR (himself)");
+    await expectRevert(sim(dep.params, ABI.params, "queue", [Kind.SET_BOUNTY_POOL, 0, stranger.address, 0n, Z32]), "NotGovernor", "stranger queues SET_BOUNTY_POOL");
+    await expectRevert(sim(dep.params, ABI.params, "cancel", [Z32]), "NotGovernor", "stranger cancels a proposal");
+    await expectRevert(sim(dep.params, ABI.params, "wire", [stranger.address]), "AlreadyWired", "stranger re-wires the registry");
+    await expectRevert(sim(dep.params, ABI.params, "wireTank", [stranger.address]), "AlreadyWired", "stranger re-wires the tank");
+    await expectRevert(sim(dep.tank, ABI.tank, "setOracle", [stranger.address]), "OnlyParams", "stranger swaps the oracle directly on the tank");
+    await expectRevert(sim(dep.params, ABI.params, "execute", [Z32]), "UnknownProposal", "stranger executes a made-up proposal");
+    await expectRevert(sim(dep.registry, ABI.reg, "governanceSlash", [stranger.address, 1000n, Z32]), "OnlyParams", "stranger calls governanceSlash on the registry");
+  }
+
   // ---------------------------------------------------------------- actors (fresh, in memory only)
   const fresh = () => privateKeyToAccount(generatePrivateKey());
   const ephRelayerAcct = fresh(); // the relayer ephemeral runs itself: no privileges
