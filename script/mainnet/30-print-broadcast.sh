@@ -13,9 +13,9 @@ Prerequisites (once):
   2. Send 0.02 ETH to that address. The deploy uses about 9.5M gas: 0.0007 ETH at 0.07 gwei (8.12.-9.12.2026), 0.048 ETH at 5 gwei. 0.02 ETH covers up to about 1.6 gwei at the full forge limits; what is left stays on the address.
   3. ./script/mainnet/05-check-safe.sh (the Safe is the one you expect) and ./script/mainnet/10-dry-run.sh and ./script/mainnet/20-fork-sim.sh both ended without an error.
 
-The one broadcast command (asks for the keystore password, sends 10 transactions with ETH_ONLY=false (7 contract creations, 3 wiring calls), 8 with ETH_ONLY=true (no price source, no oracle)):
+The one broadcast command (asks for the keystore password, sends 10 transactions (11 with INITIAL_RELAYERS set) with ETH_ONLY=false (7 contract creations, 3 wiring calls), 8 with ETH_ONLY=true (no price source, no oracle)):
 
-  GOVERNOR=$GOVERNOR BOUNTY_POOL=$BOUNTY_POOL ETH_ONLY=$ETH_ONLY \\
+  GOVERNOR=$GOVERNOR BOUNTY_POOL=$BOUNTY_POOL ETH_ONLY=$ETH_ONLY INITIAL_RELAYERS=${INITIAL_RELAYERS:-} \\
   forge script script/DeployMainnet.s.sol:DeployMainnet \\
     --rpc-url ${MAINNET_RPC_URL} \\
     --account relay-deployer --sender \$DEPLOYER_ADDRESS \\
