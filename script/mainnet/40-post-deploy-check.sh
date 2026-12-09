@@ -40,3 +40,5 @@ echo "minTimelock: $(cast call "$(j params)" 'minTimelock()(uint256)' --rpc-url 
 echo "admission open (0 = only admitted relayers): $(cast call "$(j params)" 'get(uint8)(uint256)' 10 --rpc-url "$R")"
 [ "$ONLY" = "True" ] || echo "spot wei per 1e18 EPH from the real v4 pool: $(cast call "$(j spotSource)" 'spotWeiPerEph()(uint256)' --rpc-url "$R")"
 echo "ALL CHECKS PASSED"
+echo "pins: deployed runtime code vs pins.json (immutables masked)"
+"$(dirname "$0")/../../scripts/pins-check.sh" "$F" "$R"

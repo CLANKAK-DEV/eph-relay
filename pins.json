@@ -1,0 +1,371 @@
+{
+  "comment": "Expected runtime code of the eph-relay contracts. maskedCodehash = keccak256(runtime code with immutable slots zeroed). Checked by scripts/pins-check.sh.",
+  "sourceCommit": "9d4a82ef8938bea946aefeda197346138997d628",
+  "build": {
+    "evmVersion": "prague",
+    "viaIR": true,
+    "optimizerRuns": 10000
+  },
+  "contracts": {
+    "params": {
+      "name": "RelayerParams",
+      "bytes": 6626,
+      "immutableRanges": [
+        [
+          437,
+          32
+        ],
+        [
+          1674,
+          32
+        ],
+        [
+          3999,
+          32
+        ],
+        [
+          4062,
+          32
+        ],
+        [
+          4736,
+          32
+        ],
+        [
+          4823,
+          32
+        ],
+        [
+          5066,
+          32
+        ],
+        [
+          5312,
+          32
+        ],
+        [
+          5370,
+          32
+        ],
+        [
+          5546,
+          32
+        ],
+        [
+          6145,
+          32
+        ]
+      ],
+      "maskedCodehash": "0xf9ba492296aad8e01a9b0517d32f5ef7d95896a63f792bc049cf3830e9bf8242",
+      "compiler": "0.8.28+commit.7893614a"
+    },
+    "forwarder": {
+      "name": "StealthForwarder",
+      "bytes": 11052,
+      "immutableRanges": [
+        [
+          254,
+          32
+        ],
+        [
+          1958,
+          32
+        ],
+        [
+          2206,
+          32
+        ],
+        [
+          3678,
+          32
+        ],
+        [
+          4228,
+          32
+        ],
+        [
+          4963,
+          32
+        ],
+        [
+          6873,
+          32
+        ],
+        [
+          8451,
+          32
+        ],
+        [
+          9255,
+          32
+        ],
+        [
+          9293,
+          32
+        ],
+        [
+          9372,
+          32
+        ],
+        [
+          9410,
+          32
+        ]
+      ],
+      "maskedCodehash": "0x94498b3b3991d180ba58d0ea8f6dbe65f9b803e2b83bf64da59555ee2d691c85",
+      "compiler": "0.8.28+commit.7893614a"
+    },
+    "registry": {
+      "name": "RelayerRegistry",
+      "bytes": 10655,
+      "immutableRanges": [
+        [
+          276,
+          32
+        ],
+        [
+          381,
+          32
+        ],
+        [
+          577,
+          32
+        ],
+        [
+          1503,
+          32
+        ],
+        [
+          2363,
+          32
+        ],
+        [
+          2694,
+          32
+        ],
+        [
+          3223,
+          32
+        ],
+        [
+          3962,
+          32
+        ],
+        [
+          4561,
+          32
+        ],
+        [
+          5772,
+          32
+        ],
+        [
+          6005,
+          32
+        ],
+        [
+          6245,
+          32
+        ],
+        [
+          7122,
+          32
+        ],
+        [
+          7160,
+          32
+        ],
+        [
+          7239,
+          32
+        ],
+        [
+          7277,
+          32
+        ],
+        [
+          8199,
+          32
+        ],
+        [
+          8417,
+          32
+        ],
+        [
+          8513,
+          32
+        ],
+        [
+          9194,
+          32
+        ],
+        [
+          9757,
+          32
+        ],
+        [
+          9910,
+          32
+        ]
+      ],
+      "maskedCodehash": "0x3ed205da4e11164f0bef3af1e678d73fe7da0cb903e2e2725500f7d117d41fd4",
+      "compiler": "0.8.28+commit.7893614a"
+    },
+    "tank": {
+      "name": "GasTank",
+      "bytes": 6963,
+      "immutableRanges": [
+        [
+          292,
+          32
+        ],
+        [
+          702,
+          32
+        ],
+        [
+          963,
+          32
+        ],
+        [
+          1354,
+          32
+        ],
+        [
+          1914,
+          32
+        ],
+        [
+          2518,
+          32
+        ],
+        [
+          3045,
+          32
+        ],
+        [
+          3923,
+          32
+        ],
+        [
+          4578,
+          32
+        ],
+        [
+          4808,
+          32
+        ],
+        [
+          4893,
+          32
+        ],
+        [
+          5095,
+          32
+        ],
+        [
+          5133,
+          32
+        ],
+        [
+          5212,
+          32
+        ],
+        [
+          5250,
+          32
+        ]
+      ],
+      "maskedCodehash": "0x4d67353abe1759cad6899aa806f1a3ea8c587c3c2a14e16ed9f7eb5f49d5a936",
+      "compiler": "0.8.28+commit.7893614a"
+    },
+    "delegate": {
+      "name": "StealthDelegate",
+      "bytes": 916,
+      "immutableRanges": [
+        [
+          124,
+          32
+        ],
+        [
+          302,
+          32
+        ]
+      ],
+      "maskedCodehash": "0x9de4e7f6f79e424b9f5b6887aa27dd6443d6c9c63792bd2cb422fdae3dd1ddc3",
+      "compiler": "0.8.28+commit.7893614a"
+    },
+    "spotSource": {
+      "name": "V4SpotSource",
+      "bytes": 1251,
+      "immutableRanges": [
+        [
+          203,
+          32
+        ],
+        [
+          290,
+          32
+        ],
+        [
+          381,
+          32
+        ],
+        [
+          446,
+          32
+        ]
+      ],
+      "maskedCodehash": "0x8d35622f497a6feae5e4e1a7f8882be071ff097c6194e0f51cd5a612bfec22fa",
+      "compiler": "0.8.28+commit.7893614a"
+    },
+    "oracle": {
+      "name": "SampledTwapOracle",
+      "bytes": 2603,
+      "immutableRanges": [
+        [
+          243,
+          32
+        ],
+        [
+          380,
+          32
+        ],
+        [
+          439,
+          32
+        ],
+        [
+          531,
+          32
+        ],
+        [
+          589,
+          32
+        ],
+        [
+          973,
+          32
+        ],
+        [
+          1076,
+          32
+        ],
+        [
+          1124,
+          32
+        ],
+        [
+          2060,
+          32
+        ],
+        [
+          2180,
+          32
+        ]
+      ],
+      "maskedCodehash": "0x9907e70c8024603ef3c948c0e02621dad482b76c2d4f47094385e3b4e5518f2f",
+      "compiler": "0.8.28+commit.7893614a"
+    }
+  }
+}

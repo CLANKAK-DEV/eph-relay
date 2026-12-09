@@ -95,3 +95,11 @@ Suggested order, every step needs your separate yes: ADMIT the relayers, lower E
 10. Legal: SPEC open item 3 (relayer and tank classification in Estonia and the EU) is not closed.
 11. Privacy Pools sinks (SPEC section 4a, open item 0) are not part of this deploy.
 12. Etherscan source verification needs your ETHERSCAN_API_KEY on your Mac (the one on the box is not copied into the kit).
+
+## Pinned runtime code (pins.json)
+
+`pins.json` holds, for every contract the kit deploys, the keccak256 of its runtime code with the immutable slots zeroed (`maskedCodehash`), its size and the immutable byte ranges. Immutables hold addresses and constructor values, so they differ per deploy; `40-post-deploy-check.sh` checks those values one by one.
+
+- CI (`.github/workflows/pins.yml`) runs `scripts/pins-check.sh` on every push: the source must still build to the pinned code.
+- After the deploy, `40-post-deploy-check.sh` ends with `scripts/pins-check.sh deployments/mainnet.json $MAINNET_RPC_URL`, which reads the deployed code (eth_getCode only), masks the same ranges and compares. It also prints the real EXTCODEHASH of each contract for the record.
+- Regenerate after a contract change: `forge build && node scripts/pins.mjs gen`, then commit pins.json.
