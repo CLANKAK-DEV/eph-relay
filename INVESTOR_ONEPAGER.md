@@ -2,7 +2,7 @@
 
 $EPH CA 0xc1A5D2A623C44408553Fe720570530e1710b9F46 (Ethereum mainnet)
 
-Draft for conversations, December 2026. The code is unreviewed and runs on a local test chain only. It is not deployed anywhere.
+Draft for conversations, December 2026. The contracts were deployed on Ethereum mainnet on 9 Dec 2026 (addresses in deployments/mainnet.json). ETH credits can go live from 11 Dec 2026 through a timelocked vote; EPH credits stay closed for at least 30 days after that. No independent security review has been done.
 
 ---
 

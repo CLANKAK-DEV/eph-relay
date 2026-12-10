@@ -1,6 +1,6 @@
 **ephemeral relay network and gas tank: specification v0.1 (draft, unreviewed)**
 
-Status: draft for review, v0.2 (applies Sirius's decisions of 8.12.2026, section 11). The code runs on a local anvil and has a ready Sepolia deploy script and smoke test (docs/SEPOLIA_SMOKE.md exists only after a real Sepolia run). Nothing is deployed on mainnet. No independent security review has happened yet. Mainnet happens only after a security review and a separate, explicit go from Sirius.
+Status: draft for review, v0.2 (applies Sirius's decisions of 8.12.2026, section 11). Mainnet status (updated 10.12.2026): the contracts were deployed on Ethereum mainnet on 9.12.2026 (addresses in deployments/mainnet.json and README). ETH credits are not live: the timelocked GO_LIVE_ETH proposal was queued on 9.12.2026 and can be executed from 11.12.2026, 16:32 Europe/Bratislava. EPH credits stay closed (section 6). No independent security review has happened. Sirius waived it for this deployment on 9.12.2026 (docs/MAINNET_KIT.md); it is his decision, not a review result. The Sepolia deploy script and smoke test are in docs/SEPOLIA_SMOKE.md.
 
 ---
 
@@ -73,7 +73,7 @@ A stealth address can be emptied into a 0xbow Privacy Pools deposit instead of a
 - A relayer cannot swap the note or the recovery address: other params give another clone address, and changing w.recipient breaks the stealth signature. If the deposit reverts (below minimum, reused precommitment, pool paused), the whole withdrawal reverts and the relayer is not paid, so the request can be retried.
 - Funds briefly sit at the clone inside the same transaction. The clone only ever deposits under its fixed precommitment, or pays out to recovery (refund and ragequit, recovery only). The forwarder still never holds a balance.
 
-What this hides and what it does not. The pool records the clone as depositor, not the stealth address, but the token transfer from the stealth address to the clone is public, so an observer sees "this stealth address went into Privacy Pools". The later pool withdrawal (with an ASP approved proof) is what breaks the link to the user's final address. The vetting fee and the ASP rules of 0xbow apply. Tested on a mainnet fork only (test/PrivacyPoolSink.fork.t.sol); nothing is deployed.
+What this hides and what it does not. The pool records the clone as depositor, not the stealth address, but the token transfer from the stealth address to the clone is public, so an observer sees "this stealth address went into Privacy Pools". The later pool withdrawal (with an ASP approved proof) is what breaks the link to the user's final address. The vetting fee and the ASP rules of 0xbow apply. Tested on a mainnet fork only (test/PrivacyPoolSink.fork.t.sol); the sinks are not deployed on mainnet.
 
 **5. Relayer registry, bond and slashing**
 

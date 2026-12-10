@@ -1,10 +1,24 @@
 **eph-relay**
 
-Relayer network and gas tank for ephemeral stealth withdrawals. A token-only stealth address can be emptied without gas from a linked wallet (leak H5). Draft, unreviewed, local only.
+Relayer network and gas tank for ephemeral stealth withdrawals. A token-only stealth address can be emptied without gas from a linked wallet (leak H5). Deployed on Ethereum mainnet on 9 Dec 2026, not live for users yet, no independent security review (see Mainnet deployment below).
 
 - SPEC.md: design, slashing, governance, threat model, roadmap
 - INVESTOR_ONEPAGER.md: why the relayer bond is $EPH (CA 0xc1A5D2A623C44408553Fe720570530e1710b9F46)
 - docs/GAS.md: gas table from a local anvil run
+
+**Mainnet deployment (9 Dec 2026)**
+
+Deployed on Ethereum mainnet on 9 Dec 2026 from deployer 0x776AC9f9dc302ca31f5bfb174F0B4B811c1683eC. Addresses are in deployments/mainnet.json:
+
+- RelayerParams: 0xD955e49a1d3287E8dc49F6a2DBF3F6Bd26193f18
+- StealthForwarder: 0xe98A7ACA33716f25a0C066fE76869A041E705C4F
+- RelayerRegistry: 0xB5b3675Ba009037DE9703D5e211004f801206eF2
+- GasTank: 0x4f673C848aAcCdaD5622Ffb795a83Bc7eC4E1D8c
+- StealthDelegate: 0xb99d566e4FD7Ddb75C13AEe0b97E5dCc476d8a66
+- Oracle (SampledTwapOracle): 0xC25FeB6A734FD34c6d7fE3e7AB6F5595E736406b, spot source 0xcCa800Df6395222f53Cf49de97d55a25F4c8f6E8
+- Governor and bounty pool: Safe 0x52411Ff527c9d9F8d7EC84Aa553D287328111C09 (2 of 3)
+
+Launch state: ETH credits are not live yet. A timelocked GO_LIVE_ETH proposal was queued by the Safe on 9 Dec 2026 and can be executed from 11 Dec 2026, 16:32 Europe/Bratislava (15:32 UTC). EPH credits stay closed until at least 30 days after GO_LIVE_ETH executes and a separate timelocked vote opens them. No independent security review has been done; Sirius decided on 9 Dec 2026 to deploy without one (docs/MAINNET_KIT.md). The Privacy Pools sinks (src/sinks/) are not deployed on mainnet.
 
 **Run**
 
