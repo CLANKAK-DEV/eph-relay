@@ -2,7 +2,7 @@
 
 **Decision 9.12.2026: Sirius chose Variant 2 (ETH_ONLY=false): oracle deployed, EPH credits closed at launch, the Safe can open them later by timelocked vote. Sirius explicitly waived the independent security review on 9 Dec 2026. This is his decision, not a review result; the forge tests, the Sepolia run and the fork simulations are not a review.**
 
-Status: prepared 8.12.2026. Nothing is deployed on mainnet. No transaction was signed or sent for this kit. The dry run and the fork simulation read mainnet and write only to a local anvil. SPEC.md still says mainnet happens only after an independent security review and a separate explicit go from Sirius. The kit is the mechanism, not the go.
+Status: prepared 8.12.2026, deployed on Ethereum mainnet 9.12.2026 (deployments/mainnet.json). GO_LIVE_ETH queued 9.12.2026, executable from 11.12.2026 16:32 Europe/Bratislava. The text below describes the kit as prepared before the deploy. At preparation time no transaction was signed or sent for this kit. The dry run and the fork simulation read mainnet and write only to a local anvil. SPEC.md still says mainnet happens only after an independent security review and a separate explicit go from Sirius. The kit is the mechanism, not the go.
 
 **What gets deployed**
 
