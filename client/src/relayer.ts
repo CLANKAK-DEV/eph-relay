@@ -2,6 +2,7 @@ import {
   type Account,
   type Address,
   type Chain,
+  encodeFunctionData,
   type Hex,
   type PublicClient,
   type Transport,
@@ -27,7 +28,7 @@ export type RelayRequest = {
   sink?: { address: Address; params: Hex };
 };
 
-function call(req: RelayRequest, fee: bigint) {
+export function call(req: RelayRequest, fee: bigint) {
   const base = [req.withdrawal, req.stealthSig, req.pull, fee, req.sponsor ?? NO_SPONSOR] as const;
   return req.sink
     ? { functionName: "withdrawToSink", args: [...base, req.sink.address, req.sink.params] }
@@ -108,6 +109,17 @@ export class Relayer {
       maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
     } as never);
     return (gas * 12n) / 10n;
+  }
+
+  /** Plain eth_call of the exact transaction `submit` would send. Throws on revert; nothing is broadcast. */
+  async simulate(req: RelayRequest, fee: bigint): Promise<void> {
+    const c = call(req, fee);
+    await this.pub.call({
+      to: this.cfg.forwarder,
+      account: this.wallet.account,
+      data: encodeFunctionData({ abi: FWD, functionName: c.functionName, args: c.args } as never),
+      authorizationList: req.authorization && req.pull.mode === Mode.DELEGATE ? [req.authorization] : undefined,
+    } as never);
   }
 
   /** Signs a Receipt: a promise, backed by the bond, to execute by relayBy. */

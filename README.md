@@ -90,3 +90,26 @@ slashed. Transient RPC errors are retried with capped exponential backoff and ji
 (`URGENT_MAX_FEE_GWEI`). Run it with `npm run watch` in `client/` (see `client/scripts/watch-challenges.ts`;
 chain 1 needs `ALLOW_MAINNET=1`). Tests: `client/test/watcher.test.ts` (state machine) and
 `client/test/watcher.anvil.test.ts` (real contracts on a local anvil).
+
+**HTTP relay server**
+
+`client/src/server.ts` (entry `client/scripts/serve.ts`) is a small HTTP front end for the same relayer key as the
+watcher. No new dependencies (node:http + viem).
+
+- `GET /health` -> `{ ok, chainId, relayer, contracts, uptimeSec }`
+- `GET /status` -> live config (fee floor and caps, rate limit, dry-run flag), relayer balance, counters (accepted, submitted, failed, rejected, rateLimited, dryRun)
+- `POST /relay` -> body `{ withdrawal, stealthSig, pull, authorization?, sponsor?, sink? }`, numbers as decimal strings (a `Withdrawal` + `Pull` as in `src/types.ts`). Unknown fields are rejected.
+  Checks, in order: rate limit per IP (429), optional Bearer key (401), JSON content-type and body cap (415/413), strict schema (400), deadline, notBefore, exclusive relayer, token allowlist, fee bps cap, duplicate (409), network gas price cap (503), `Relayer.validate` (fee floor vs signed `maxFee`, gas estimate, EIP-8151 signer class), gas cap, then an `eth_call` of the exact transaction (422 on revert). With `RELAY_DRY_RUN=true` it stops there and answers `{ ok, dryRun: true, fee, gas }`. Live, it signs a Receipt and sends one transaction at a time, answering `{ txHash, receipt, receiptSignature }`.
+
+It binds to 127.0.0.1 by default; live mode on another `HOST` requires `RELAY_API_KEY`. Chain 1 needs `ALLOW_MAINNET=1`.
+Config: `client/.env.example`. Tests: `client/test/server.test.ts` (stubbed relayer over real HTTP) and `client/test/server.anvil.test.ts` (real contracts on anvil: dry run moves nothing, live relays, bad signature rejected).
+
+Run next to the watcher on the Mac mini, after the v2 contracts are deployed and `FORWARDER`, `REGISTRY`, `TANK`, `PARAMS` point to them:
+
+```
+cd client && npm install
+set -a; . ./.env; set +a          # RPC_URL, FORWARDER, REGISTRY, TANK, PARAMS, RELAYER_PRIVATE_KEY, ALLOW_MAINNET=1
+npm run watch                      # terminal 1: challenge watcher
+RELAY_DRY_RUN=true npm run serve   # terminal 2: dry run first; curl localhost:8787/health
+RELAY_DRY_RUN=false npm run serve  # go live after a dry-run POST /relay returned ok
+```
