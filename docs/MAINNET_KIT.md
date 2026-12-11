@@ -2,7 +2,7 @@
 
 **Decision 9.12.2026: Sirius chose Variant 2 (ETH_ONLY=false): oracle deployed, EPH credits closed at launch, the Safe can open them later by timelocked vote. Sirius explicitly waived the independent security review on 9 Dec 2026. This is his decision, not a review result; the forge tests, the Sepolia run and the fork simulations are not a review.**
 
-Status: prepared 8.12.2026. Nothing is deployed on mainnet. No transaction was signed or sent for this kit. The dry run and the fork simulation read mainnet and write only to a local anvil. SPEC.md still says mainnet happens only after an independent security review and a separate explicit go from Sirius. The kit is the mechanism, not the go.
+Status: prepared 8.12.2026, deployed on Ethereum mainnet 9.12.2026 (deployments/mainnet.json). GO_LIVE_ETH queued 9.12.2026, executable from 11.12.2026 16:32 Europe/Bratislava. The text below describes the kit as prepared before the deploy. At preparation time no transaction was signed or sent for this kit. The dry run and the fork simulation read mainnet and write only to a local anvil. SPEC.md still says mainnet happens only after an independent security review and a separate explicit go from Sirius. The kit is the mechanism, not the go.
 
 **What gets deployed**
 
@@ -31,6 +31,7 @@ cp script/mainnet/env.example .env.mainnet-kit      # fill in DEPLOYER_ADDRESS a
 ./script/mainnet/05-check-safe.sh   # read only: the Safe has code, threshold 2, the 3 owners, no modules, no guard
 ./script/mainnet/10-dry-run.sh      # forge script without --broadcast against live mainnet, prints gas and ETH cost
 ./script/mainnet/20-fork-sim.sh     # local anvil fork, real EPH, real Permit2, real v4 pool, full smoke test
+                                  # uses ETH_ONLY from .env.mainnet-kit (false = Variant 2); SIM_VARIANTS="false true" runs both variants
 ./script/mainnet/30-print-broadcast.sh   # prints the broadcast command, runs nothing
 ```
 
@@ -70,6 +71,8 @@ Never use treasury, eph_treasury, eph_deployer, canary, aga-deployer or pq-measu
 - The fork simulation now uses the REAL Safe as governor and bounty pool (anvil impersonates it, no key exists). Both variants passed. Common: both relayers bond 1,000,000 EPH, EIP-2612 permit withdrawal, EIP-7702 withdrawal with WETH, ETH-credit sponsored withdrawal, automatic slash and governance slash into the bounty pool. ETH_ONLY=true also proves: queueing EPH credits ON reverts EphCreditsHardClosed, buyWithEph reverts EphCreditsClosed right away and 30 days after go-live. ETH_ONLY=false also proves: EPH purchases after the 30 day gate against the real v4 pool TWAP, an EPH-sponsored withdrawal, and SET_ORACLE (stranger reverts NotGovernor / OnlyParams, early execute reverts TooEarly, after the timelock the oracle changes and EPH credits are closed again). Balances of EPH and WETH are anvil storage writes. The fork runs Prague rules.
 - Real mainnet: the Safe's transactions to RelayerParams are Safe transactions with 2 of 3 signatures. The contracts only see msg.sender == the Safe, which is what the simulation exercises. The 2 of 3 signing itself is not simulated.
 
+**Admit the first relayers at deploy time (optional).** `INITIAL_RELAYERS=0xAAA...,0xBBB... ./script/mainnet/...` makes the deploy script call `RelayerParams.admitInitial` (deployer only, at most 5 addresses) before `wire()`. `wire()` closes it for good, so after the deploy only a timelocked ADMIT or EJECT changes the list. These relayers can call `RelayerRegistry.register` right after the deploy, no 2 day wait. Do not list them again in `RELAYERS` for `60-safe-batch.sh` (queue refuses an already admitted address). Leave `INITIAL_RELAYERS` unset for the old behaviour.
+
 **After the deploy (separate governor transactions, each waits the 2 day timelock)**
 
 The governor queues, anyone executes after the delay. Kinds: SET_PARAM 0, ADMIT 1, EJECT 2, SET_GOVERNOR 3, SET_BOUNTY_POOL 4, GO_LIVE_ETH 5, SET_EPH_CREDITS 6, SET_ORACLE 7. Example, admit the first relayer (the governor signs this one, not relay-deployer):
@@ -95,3 +98,11 @@ Suggested order, every step needs your separate yes: ADMIT the relayers, lower E
 10. Legal: SPEC open item 3 (relayer and tank classification in Estonia and the EU) is not closed.
 11. Privacy Pools sinks (SPEC section 4a, open item 0) are not part of this deploy.
 12. Etherscan source verification needs your ETHERSCAN_API_KEY on your Mac (the one on the box is not copied into the kit).
+
+## Pinned runtime code (pins.json)
+
+`pins.json` holds, for every contract the kit deploys, the keccak256 of its runtime code with the immutable slots zeroed (`maskedCodehash`), its size and the immutable byte ranges. Immutables hold addresses and constructor values, so they differ per deploy; `40-post-deploy-check.sh` checks those values one by one.
+
+- CI (`.github/workflows/pins.yml`) runs `scripts/pins-check.sh` on every push: the source must still build to the pinned code.
+- After the deploy, `40-post-deploy-check.sh` ends with `scripts/pins-check.sh deployments/mainnet.json $MAINNET_RPC_URL`, which reads the deployed code (eth_getCode only), masks the same ranges and compares. It also prints the real EXTCODEHASH of each contract for the record.
+- Regenerate after a contract change: `forge build && node scripts/pins.mjs gen`, then commit pins.json.

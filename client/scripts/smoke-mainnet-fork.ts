@@ -155,9 +155,14 @@ async function main() {
     must((await read<bigint>(dep.params, ABI.params, "ephCreditDelay")) === 2592000n, "EPH credit delay is 30 days");
     must((await read<bigint>(dep.params, ABI.params, "ethCreditsLiveAt")) === 0n, "ETH credits not live yet");
     must(!(await read<boolean>(dep.params, ABI.params, "ephCreditsEnabled")) && !(await read<boolean>(dep.params, ABI.params, "ephCreditsOpen")), "EPH credits closed (not enabled, not open)");
-    must(!(await read<boolean>(dep.params, ABI.params, "ethCreditsOnly")), "ethCreditsOnly is false (Variant 2)");
+    // The smoke test runs whichever variant the fork deployed (dep file says which). Only when the caller names the variant
+    // it expects (20-fork-sim.sh passes EXPECT_ETH_ONLY from .env.mainnet-kit) is a mismatch an error.
+    const expect = process.env.EXPECT_ETH_ONLY;
+    if (expect === "true" || expect === "false") must(ethOnly === (expect === "true"), `ethCreditsOnly is ${expect} (as expected for this fork run)`);
+    else say(`     launch state: ethCreditsOnly is ${ethOnly} (no expected variant given)`);
     must((await read<bigint>(dep.params, ABI.params, "get", [10])) === 0n, "relayer admission closed");
-    must((await read<string>(dep.tank, ABI.tank, "oracle")).toLowerCase() === dep.oracle.toLowerCase(), "tank.oracle is the deployed TWAP oracle");
+    if (ethOnly) must((await read<string>(dep.tank, ABI.tank, "oracle")).toLowerCase() === ZERO.toLowerCase(), "tank.oracle is empty (ETH credits only)");
+    else must((await read<string>(dep.tank, ABI.tank, "oracle")).toLowerCase() === dep.oracle.toLowerCase(), "tank.oracle is the deployed TWAP oracle");
     must((await read<string>(dep.params, ABI.params, "tank")).toLowerCase() === dep.tank.toLowerCase(), "params.tank is wired");
     const stranger = privateKeyToAccount(generatePrivateKey());
     await setBal(stranger.address, parseEther("1"));

@@ -30,6 +30,8 @@ interface IERC20Meta {
 ///                false: deploy V4SpotSource + SampledTwapOracle; EPH credits stay closed until a timelocked vote after the 30 day gate.
 ///                No default, on purpose: this is Sirius's decision.
 /// Optional env:
+///   INITIAL_RELAYERS  comma separated addresses (at most 5) admitted at deploy time, before params.wire(), so they can register
+///                the bond right after the deploy instead of after a 2 day timelocked ADMIT. Default: none (admission closed).
 ///   OUT_FILE     where the addresses are written (default deployments/mainnet.json)
 ///
 /// Not deployed here: test tokens, the settable test price source, the Privacy Pools sinks (SPEC section 4a, still open).
@@ -69,6 +71,8 @@ contract DeployMainnet is Script {
             require(sqrtP > 0, "EPH v4 pool not initialised under this pool id");
         }
 
+        address[] memory initial = vm.envOr("INITIAL_RELAYERS", ",", new address[](0));
+
         vm.startBroadcast();
         address deployer = msg.sender;
         require(deployer != governor, "deployer must not be the governor");
@@ -86,6 +90,7 @@ contract DeployMainnet is Script {
         }
         GasTank tank = new GasTank(EPH, params, address(fwd), ITwap(address(oracle)));
         fwd.wire(IRegistryView(address(registry)), IGasTank(address(tank)));
+        if (initial.length > 0) params.admitInitial(initial);
         params.wire(address(registry));
         params.wireTank(address(tank));
         StealthDelegate delegate = new StealthDelegate(address(fwd));
@@ -98,6 +103,10 @@ contract DeployMainnet is Script {
         require(registry.eph() == EPH && tank.eph() == EPH, "EPH wiring");
         require(!params.ephCreditsOpen() && params.ethCreditsLiveAt() == 0, "gates must start closed");
         require(params.get(RelayerParams.Param.ADMISSION_OPEN) == 0, "admission must start closed");
+        for (uint256 i = 0; i < initial.length; i++) {
+            require(params.admitted(initial[i]), "initial relayer not admitted");
+            console2.log("admitted ", initial[i]);
+        }
         require(params.minTimelock() == TIMELOCK && params.ephCreditDelay() == EPH_DELAY, "timelock config");
         require(params.tank() == address(tank), "params.tank");
         require(params.ethCreditsOnly() == ethOnly, "ethCreditsOnly flag");

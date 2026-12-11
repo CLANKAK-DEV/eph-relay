@@ -89,6 +89,7 @@ contract RelayerParams {
     event EthCreditsLive(uint64 at);
     event EphCreditsSet(bool enabled);
     event OracleReplaced(address oracle);
+    event InitialAdmitted(address indexed relayer);
 
     error NotGovernor();
     error OutOfBounds(uint8 param, uint256 value);
@@ -103,6 +104,8 @@ contract RelayerParams {
     error WeakMainnetConfig();
     error EphCreditsHardClosed();
     error TankNotWired();
+    error AlreadyClosed();
+    error TooMany();
 
     modifier onlyGovernor() {
         if (msg.sender != governor) revert NotGovernor();
@@ -135,6 +138,21 @@ contract RelayerParams {
         _values[uint8(Param.SPONSOR_OVERHEAD_GAS)] = 60_000;
         _values[uint8(Param.TIMELOCK_DELAY)] = minTimelock_;
         _values[uint8(Param.CHALLENGE_WINDOW_MAX)] = 1 hours;
+    }
+
+    /// @notice Launch-day admission, deployer only, and only before wire(): admits the first relayers without waiting for
+    ///         a timelocked ADMIT. The same transaction batch that deploys the contracts is the only place this can run:
+    ///         wire() closes it for good, and the deploy script calls it before wire(). At most 5 addresses, so it is a
+    ///         bootstrap and not a second admission path. Later admissions and removals still need a timelocked ADMIT/EJECT.
+    function admitInitial(address[] calldata relayers) external {
+        if (msg.sender != _deployer) revert AlreadyWired();
+        if (registry != address(0)) revert AlreadyClosed();
+        if (relayers.length > 5) revert TooMany();
+        for (uint256 i = 0; i < relayers.length; i++) {
+            if (relayers[i] == address(0)) revert BadTarget();
+            admitted[relayers[i]] = true;
+            emit InitialAdmitted(relayers[i]);
+        }
     }
 
     /// @notice One-time link to the registry, so EJECT proposals can slash. Callable once by the deployer.
