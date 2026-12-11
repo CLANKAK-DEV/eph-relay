@@ -1,24 +1,24 @@
 **eph-relay**
 
-Relayer network and gas tank for ephemeral stealth withdrawals. A token-only stealth address can be emptied without gas from a linked wallet (leak H5). Deployed on Ethereum mainnet on 9 Dec 2026, not live for users yet, no independent security review (see Mainnet deployment below).
+Relayer network and gas tank for ephemeral stealth withdrawals. A token-only stealth address can be emptied without gas from a linked wallet (leak H5). First deployed on Ethereum mainnet on 9 Dec 2026 and redeployed as v2 (RELAY-01 fix) on 11 Dec 2026, not live for users yet, no independent security review (see Mainnet deployment below).
 
 - SPEC.md: design, slashing, governance, threat model, roadmap
 - INVESTOR_ONEPAGER.md: why the relayer bond is $EPH (CA 0xc1A5D2A623C44408553Fe720570530e1710b9F46)
 - docs/GAS.md: gas table from a local anvil run
 
-**Mainnet deployment (9 Dec 2026)**
+**Mainnet deployment (v2, 11 Dec 2026, blocks 26608649-26608663; replaces the 9 Dec 2026 v1 deployment)**
 
-Deployed on Ethereum mainnet on 9 Dec 2026 from deployer 0x776AC9f9dc302ca31f5bfb174F0B4B811c1683eC. Addresses are in deployments/mainnet.json:
+v2 deployed on Ethereum mainnet on 11 Dec 2026 from deployer 0x776AC9f9dc302ca31f5bfb174F0B4B811c1683eC. Addresses are in deployments/mainnet.json:
 
-- RelayerParams: 0xD955e49a1d3287E8dc49F6a2DBF3F6Bd26193f18
-- StealthForwarder: 0xe98A7ACA33716f25a0C066fE76869A041E705C4F
-- RelayerRegistry: 0xB5b3675Ba009037DE9703D5e211004f801206eF2
-- GasTank: 0x4f673C848aAcCdaD5622Ffb795a83Bc7eC4E1D8c
-- StealthDelegate: 0xb99d566e4FD7Ddb75C13AEe0b97E5dCc476d8a66
-- Oracle (SampledTwapOracle): 0xC25FeB6A734FD34c6d7fE3e7AB6F5595E736406b, spot source 0xcCa800Df6395222f53Cf49de97d55a25F4c8f6E8
+- RelayerParams: 0xA6A91780E87931BE12a1bc714800C9223e71F560
+- StealthForwarder: 0x73eae173b01a24A0666c2d184Ac6f2B50D539631
+- RelayerRegistry: 0x75925D79Dcbeda7549d8b22655a643ea0c079464
+- GasTank: 0x6aBd155D1a2A1c2f366DeeA71019c143c23Ca7A3
+- StealthDelegate: 0x17DBffCC2b843e047A9e79fb576f87e9B3563A48
+- Oracle (SampledTwapOracle): 0xA6cbE33430E5B81e47c358196e85fc8Fb0316Fe8, spot source 0xB339609000417454f00042DEc2cae7F13005A8f0
 - Governor and bounty pool: Safe 0x52411Ff527c9d9F8d7EC84Aa553D287328111C09 (2 of 3)
 
-Launch state: ETH credits are not live yet. A timelocked GO_LIVE_ETH proposal was queued by the Safe on 9 Dec 2026 and can be executed from 11 Dec 2026, 16:32 Europe/Bratislava (15:32 UTC). EPH credits stay closed until at least 30 days after GO_LIVE_ETH executes and a separate timelocked vote opens them. No independent security review has been done; Sirius decided on 9 Dec 2026 to deploy without one (docs/MAINNET_KIT.md). The Privacy Pools sinks (src/sinks/) are not deployed on mainnet.
+Launch state: ETH credits are not live yet. The GO_LIVE_ETH proposal queued by the Safe on 9 Dec 2026 belongs to the v1 RelayerParams; v2 RelayerParams has no queued proposal yet (proposalCount 0, checked 11 Dec 2026), so GO_LIVE_ETH has to be queued again on v2 and executed after the timelock. The two initial relayers 0x199734feE040CEB0853246d8f96713A5E93d1990 and 0x4E89F34c8560C5a52B887b373bD0ba5b17fDE128 were admitted at deploy (admitInitial) and are not bonded yet. EPH credits stay closed until at least 30 days after GO_LIVE_ETH executes and a separate timelocked vote opens them. No independent security review has been done; Sirius decided on 9 Dec 2026 to deploy without one (docs/MAINNET_KIT.md). The Privacy Pools sinks (src/sinks/) are not deployed on mainnet.
 
 **Run**
 
