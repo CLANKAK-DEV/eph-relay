@@ -128,7 +128,7 @@ contract RegistryTest is Base {
         assertEq(eph.balanceOf(watcher), 100e18 + slash / 10);
         assertEq(eph.balanceOf(bountyPool) - poolBefore, slash - slash / 10);
         assertEq(eph.balanceOf(0x000000000000000000000000000000000000dEaD), 0, "nothing is burned");
-        assertFalse(registry.isActive(relayer), "bond below MIN_BOND, relayer must top up");
+        assertTrue(registry.isActive(relayer), "RELAY-01: one slash keeps a MIN_BOND relayer active (activeFloor)");
     }
 
     function test_slashLate_onTimeIsNotAFault() public {
