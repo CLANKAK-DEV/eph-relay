@@ -137,6 +137,24 @@ export class Relayer {
     } as never);
   }
 
+  /**
+   * RELAY-01: when a challenged or receipted withdrawal fails to execute (stealth drained, pull revoked), post the
+   * rebuttal before the window ends so the bond cannot be slashed later. Simulates first: if the registry still
+   * sees the withdrawal as executable this throws StillExecutable and nothing is sent; execute it instead.
+   * For a challenge, pass the exact stealthSig and pull from the Challenged event.
+   */
+  async proveUnexecutable(req: RelayRequest): Promise<Hex> {
+    const args = [this.address, req.withdrawal, req.stealthSig, req.pull] as const;
+    const { request } = await this.pub.simulateContract({
+      address: this.cfg.registry,
+      abi: REG,
+      functionName: "proveUnexecutable",
+      args,
+      account: this.wallet.account,
+    } as never);
+    return this.wallet.writeContract(request as never);
+  }
+
   async register(eph: Address, bond: bigint, metaHash: Hex) {
     const erc20 = [{ type: "function", name: "approve", stateMutability: "nonpayable", inputs: [{ type: "address" }, { type: "uint256" }], outputs: [{ type: "bool" }] }] as const;
     const h1 = await this.wallet.writeContract({ address: eph, abi: erc20, functionName: "approve", args: [this.cfg.registry, bond] } as never);
