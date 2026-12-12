@@ -118,11 +118,15 @@ contract StealthForwarder is EIP712 {
     error RelayerNotActive();
     error DelegateFailed();
     error SinkMismatch();
+    error ZeroDeployer();
 
-    constructor(RelayerParams params_, ISignatureTransfer permit2_) EIP712("ephemeral StealthForwarder", "1") {
+    constructor(RelayerParams params_, ISignatureTransfer permit2_, address deployer_)
+        EIP712("ephemeral StealthForwarder", "1")
+    {
+        if (deployer_ == address(0)) revert ZeroDeployer();
         params = params_;
         permit2 = permit2_;
-        _deployer = msg.sender;
+        _deployer = deployer_; // explicit, not msg.sender: a CREATE2 factory deploy must leave wire() to our deployer
     }
 
     function wire(IRegistryView registry_, IGasTank tank_) external {

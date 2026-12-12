@@ -73,7 +73,7 @@ contract ReplaceableOracleTest is Base {
     }
 
     function test_oracle_needsWiredTank() public {
-        RelayerParams fresh = new RelayerParams(gov, bountyPool, 2 days, 30 days, false);
+        RelayerParams fresh = new RelayerParams(gov, bountyPool, 2 days, 30 days, false, address(this));
         SampledTwapOracle o2 = _newOracle(PRICE);
         vm.prank(gov);
         vm.expectRevert(RelayerParams.TankNotWired.selector);
@@ -83,7 +83,7 @@ contract ReplaceableOracleTest is Base {
     function test_wireTank_onceAndOnlyDeployer() public {
         vm.expectRevert(RelayerParams.AlreadyWired.selector);
         params.wireTank(address(0xBEEF)); // this test contract deployed params but the tank is already wired
-        RelayerParams fresh = new RelayerParams(gov, bountyPool, 2 days, 30 days, false);
+        RelayerParams fresh = new RelayerParams(gov, bountyPool, 2 days, 30 days, false, address(this));
         vm.prank(gov);
         vm.expectRevert(RelayerParams.AlreadyWired.selector);
         fresh.wireTank(address(tank));
@@ -151,8 +151,8 @@ contract ReplaceableOracleTest is Base {
 
 contract EthCreditsOnlyTest is Base {
     function _deployEthOnly(bool withOracle) internal {
-        params = new RelayerParams(gov, bountyPool, 2 days, 30 days, true);
-        fwd = new StealthForwarder(params, ISignatureTransfer(permit2));
+        params = new RelayerParams(gov, bountyPool, 2 days, 30 days, true, address(this));
+        fwd = new StealthForwarder(params, ISignatureTransfer(permit2), address(this));
         registry = new RelayerRegistry(address(eph), params, fwd);
         tank = new GasTank(address(eph), params, address(fwd), ITwap(withOracle ? address(oracle) : address(0)));
         fwd.wire(IRegistryView(address(registry)), IGasTank(address(tank)));
@@ -235,6 +235,6 @@ contract EthCreditsOnlyTest is Base {
     function test_mainnetFloorsStillApply() public {
         vm.chainId(1);
         vm.expectRevert(RelayerParams.WeakMainnetConfig.selector);
-        new RelayerParams(gov, bountyPool, 1 days, 30 days, true);
+        new RelayerParams(gov, bountyPool, 1 days, 30 days, true, address(this));
     }
 }

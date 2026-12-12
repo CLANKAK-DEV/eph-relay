@@ -112,8 +112,8 @@ contract RelayerParams {
         _;
     }
 
-    constructor(address governor_, address bountyPool_, uint256 minTimelock_, uint256 ephCreditDelay_, bool ethCreditsOnly_) {
-        if (bountyPool_ == address(0) || governor_ == address(0)) revert BadTarget();
+    constructor(address governor_, address bountyPool_, uint256 minTimelock_, uint256 ephCreditDelay_, bool ethCreditsOnly_, address deployer_) {
+        if (bountyPool_ == address(0) || governor_ == address(0) || deployer_ == address(0)) revert BadTarget();
         if (minTimelock_ < 1 minutes || ephCreditDelay_ < 1 minutes) revert WeakMainnetConfig();
         if (block.chainid == 1 && (minTimelock_ < MAINNET_MIN_TIMELOCK || ephCreditDelay_ < MAINNET_EPH_CREDIT_DELAY)) {
             revert WeakMainnetConfig();
@@ -123,7 +123,7 @@ contract RelayerParams {
         bountyPool = bountyPool_;
         minTimelock = minTimelock_;
         ephCreditDelay = ephCreditDelay_;
-        _deployer = msg.sender;
+        _deployer = deployer_; // explicit, not msg.sender: a CREATE2 factory deploy must leave wire() to our deployer
         _values[uint8(Param.MIN_BOND)] = 1_000_000e18;
         _values[uint8(Param.UNBOND_DELAY)] = 7 days;
         _values[uint8(Param.LATE_GRACE)] = 120;

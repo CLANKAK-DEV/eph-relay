@@ -19,7 +19,7 @@ import {ISignatureTransfer} from "../src/interfaces/IExternal.sol";
 contract Eip8151Forwarder is StealthForwarder {
     uint256 public immutable codeCheckGas; // EIP-8151 cold: 3,000 account access plus the 100 code-query fee
 
-    constructor(RelayerParams p, ISignatureTransfer p2, uint256 codeCheckGas_) StealthForwarder(p, p2) {
+    constructor(RelayerParams p, ISignatureTransfer p2, uint256 codeCheckGas_) StealthForwarder(p, p2, msg.sender) {
         codeCheckGas = codeCheckGas_;
     }
 
@@ -52,12 +52,12 @@ contract Eip8151Test is Base {
     Eip8151Forwarder h;
 
     function _deployStack(bool harness, uint256 checkGas) internal {
-        params = new RelayerParams(gov, bountyPool, 2 days, 30 days, false);
+        params = new RelayerParams(gov, bountyPool, 2 days, 30 days, false, address(this));
         if (harness) {
             h = new Eip8151Forwarder(params, ISignatureTransfer(permit2), checkGas);
             fwd = h;
         } else {
-            fwd = new StealthForwarder(params, ISignatureTransfer(permit2));
+            fwd = new StealthForwarder(params, ISignatureTransfer(permit2), address(this));
         }
         registry = new RelayerRegistry(address(eph), params, fwd);
         tank = new GasTank(address(eph), params, address(fwd), ITwap(address(oracle)));

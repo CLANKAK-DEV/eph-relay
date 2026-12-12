@@ -86,7 +86,7 @@ contract Eip8151VouchForwarder is StealthForwarder {
     /// revm refuses to store the 0xef0101 prefix, so raw code can be overlaid per address (same as test/Eip8151.t.sol).
     mapping(address => bytes) public fakeCode;
 
-    constructor(RelayerParams p, ISignatureTransfer p2, uint256 g) StealthForwarder(p, p2) {
+    constructor(RelayerParams p, ISignatureTransfer p2, uint256 g) StealthForwarder(p, p2, msg.sender) {
         codeCheckGas = g;
     }
 
@@ -130,7 +130,7 @@ contract Eip7851StealthTest is Base {
 
     function setUp() public override {
         super.setUp();
-        params = new RelayerParams(gov, bountyPool, 2 days, 30 days, false);
+        params = new RelayerParams(gov, bountyPool, 2 days, 30 days, false, address(this));
         h = new Eip8151VouchForwarder(params, ISignatureTransfer(permit2), 3100);
         fwd = h;
         registry = new RelayerRegistry(address(eph), params, fwd);
