@@ -8,15 +8,36 @@ Relayer network and gas tank for ephemeral stealth withdrawals. A token-only ste
 
 **Mainnet deployment (v2, 11 Dec 2026, blocks 26608649-26608663; replaces the 9 Dec 2026 v1 deployment)**
 
-v2 deployed on Ethereum mainnet on 11 Dec 2026 from deployer 0x776AC9f9dc302ca31f5bfb174F0B4B811c1683eC. Addresses are in deployments/mainnet.json:
+v2 deployed on Ethereum mainnet on 11 Dec 2026 from deployer 0x776AC9f9dc302ca31f5bfb174F0B4B811c1683eC. Addresses are in deployments/mainnet.json and in the table below.
 
-- RelayerParams: 0xA6A91780E87931BE12a1bc714800C9223e71F560
-- StealthForwarder: 0x73eae173b01a24A0666c2d184Ac6f2B50D539631
-- RelayerRegistry: 0x75925D79Dcbeda7549d8b22655a643ea0c079464
-- GasTank: 0x6aBd155D1a2A1c2f366DeeA71019c143c23Ca7A3
-- StealthDelegate: 0x17DBffCC2b843e047A9e79fb576f87e9B3563A48
-- Oracle (SampledTwapOracle): 0xA6cbE33430E5B81e47c358196e85fc8Fb0316Fe8, spot source 0xB339609000417454f00042DEc2cae7F13005A8f0
-- Governor and bounty pool: Safe 0x52411Ff527c9d9F8d7EC84Aa553D287328111C09 (2 of 3)
+**Deployments**
+
+One row per contract: its verified code on Etherscan and its source on Sourcify. Checked on 12 Dec 2026 against the Etherscan v2 `getsourcecode` API and the Sourcify v2 API; every row is verified on both. Mainnet addresses are in deployments/mainnet.json, Sepolia addresses in deployments/sepolia.json.
+
+| Network | Contract | Address | Etherscan | Sourcify |
+| --- | --- | --- | --- | --- |
+| Ethereum | RelayerParams | `0xA6A91780E87931BE12a1bc714800C9223e71F560` | [verified](https://etherscan.io/address/0xA6A91780E87931BE12a1bc714800C9223e71F560#code) | [exact match](https://repo.sourcify.dev/1/0xA6A91780E87931BE12a1bc714800C9223e71F560) |
+| Ethereum | StealthForwarder | `0x73eae173b01a24A0666c2d184Ac6f2B50D539631` | [verified](https://etherscan.io/address/0x73eae173b01a24A0666c2d184Ac6f2B50D539631#code) | [exact match](https://repo.sourcify.dev/1/0x73eae173b01a24A0666c2d184Ac6f2B50D539631) |
+| Ethereum | RelayerRegistry | `0x75925D79Dcbeda7549d8b22655a643ea0c079464` | [verified](https://etherscan.io/address/0x75925D79Dcbeda7549d8b22655a643ea0c079464#code) | [exact match](https://repo.sourcify.dev/1/0x75925D79Dcbeda7549d8b22655a643ea0c079464) |
+| Ethereum | GasTank | `0x6aBd155D1a2A1c2f366DeeA71019c143c23Ca7A3` | [verified](https://etherscan.io/address/0x6aBd155D1a2A1c2f366DeeA71019c143c23Ca7A3#code) | [exact match](https://repo.sourcify.dev/1/0x6aBd155D1a2A1c2f366DeeA71019c143c23Ca7A3) |
+| Ethereum | StealthDelegate | `0x17DBffCC2b843e047A9e79fb576f87e9B3563A48` | [verified](https://etherscan.io/address/0x17DBffCC2b843e047A9e79fb576f87e9B3563A48#code) | [exact match](https://repo.sourcify.dev/1/0x17DBffCC2b843e047A9e79fb576f87e9B3563A48) |
+| Ethereum | SampledTwapOracle (oracle) | `0xA6cbE33430E5B81e47c358196e85fc8Fb0316Fe8` | [verified](https://etherscan.io/address/0xA6cbE33430E5B81e47c358196e85fc8Fb0316Fe8#code) | [exact match](https://repo.sourcify.dev/1/0xA6cbE33430E5B81e47c358196e85fc8Fb0316Fe8) |
+| Ethereum | V4SpotSource (oracle spot source) | `0xB339609000417454f00042DEc2cae7F13005A8f0` | [verified](https://etherscan.io/address/0xB339609000417454f00042DEc2cae7F13005A8f0#code) | [exact match](https://repo.sourcify.dev/1/0xB339609000417454f00042DEc2cae7F13005A8f0) |
+| Ethereum | Safe 2 of 3 (governor and bounty pool) | `0x52411Ff527c9d9F8d7EC84Aa553D287328111C09` | [verified](https://etherscan.io/address/0x52411Ff527c9d9F8d7EC84Aa553D287328111C09#code) | [match](https://repo.sourcify.dev/1/0x52411Ff527c9d9F8d7EC84Aa553D287328111C09) |
+
+| Network | Contract | Address | Etherscan | Sourcify |
+| --- | --- | --- | --- | --- |
+| Sepolia | RelayerParams | `0x9C5A055761Dd5361dC406d6B724566940147a7E0` | [verified](https://sepolia.etherscan.io/address/0x9C5A055761Dd5361dC406d6B724566940147a7E0#code) | [exact match](https://repo.sourcify.dev/11155111/0x9C5A055761Dd5361dC406d6B724566940147a7E0) |
+| Sepolia | StealthForwarder | `0x047058f5b7E72117678fdEd23bfc9A026d73D541` | [verified](https://sepolia.etherscan.io/address/0x047058f5b7E72117678fdEd23bfc9A026d73D541#code) | [exact match](https://repo.sourcify.dev/11155111/0x047058f5b7E72117678fdEd23bfc9A026d73D541) |
+| Sepolia | RelayerRegistry | `0xD4Cbf9D6eDb57B10A2c1D19372591F2AEA0B1128` | [verified](https://sepolia.etherscan.io/address/0xD4Cbf9D6eDb57B10A2c1D19372591F2AEA0B1128#code) | [exact match](https://repo.sourcify.dev/11155111/0xD4Cbf9D6eDb57B10A2c1D19372591F2AEA0B1128) |
+| Sepolia | GasTank | `0x40a4B5b4d2F8Cf00457FF40f8e5C9B934a261e9C` | [verified](https://sepolia.etherscan.io/address/0x40a4B5b4d2F8Cf00457FF40f8e5C9B934a261e9C#code) | [exact match](https://repo.sourcify.dev/11155111/0x40a4B5b4d2F8Cf00457FF40f8e5C9B934a261e9C) |
+| Sepolia | StealthDelegate | `0x812312156f17B5e2fe677627180d89c6b90e4A66` | [verified](https://sepolia.etherscan.io/address/0x812312156f17B5e2fe677627180d89c6b90e4A66#code) | [exact match](https://repo.sourcify.dev/11155111/0x812312156f17B5e2fe677627180d89c6b90e4A66) |
+| Sepolia | SampledTwapOracle (oracle) | `0x02B2ecEa7dF76cC75b8C5Dd4F83Cd413fCE869df` | [verified](https://sepolia.etherscan.io/address/0x02B2ecEa7dF76cC75b8C5Dd4F83Cd413fCE869df#code) | [exact match](https://repo.sourcify.dev/11155111/0x02B2ecEa7dF76cC75b8C5Dd4F83Cd413fCE869df) |
+| Sepolia | TestSpot (oracle spot source, testnet) | `0x72Cd7E5849f67ab774698322ddc29aF092Dd8568` | [verified](https://sepolia.etherscan.io/address/0x72Cd7E5849f67ab774698322ddc29aF092Dd8568#code) | [exact match](https://repo.sourcify.dev/11155111/0x72Cd7E5849f67ab774698322ddc29aF092Dd8568) |
+| Sepolia | TestEPH (testnet bond token) | `0x4F405B4468b3D041444cB933cf6Ea24c06330139` | [verified](https://sepolia.etherscan.io/address/0x4F405B4468b3D041444cB933cf6Ea24c06330139#code) | [exact match](https://repo.sourcify.dev/11155111/0x4F405B4468b3D041444cB933cf6Ea24c06330139) |
+| Sepolia | TestPlain (testnet token without permit) | `0x8359d1D578C2Db66665a5b740EDe9D4A7c493171` | [verified](https://sepolia.etherscan.io/address/0x8359d1D578C2Db66665a5b740EDe9D4A7c493171#code) | [exact match](https://repo.sourcify.dev/11155111/0x8359d1D578C2Db66665a5b740EDe9D4A7c493171) |
+
+The v1 mainnet contracts of 9 Dec 2026 are superseded and not listed. The Safe row is its SafeProxy, verified as such.
 
 Launch state: ETH credits are not live yet. The GO_LIVE_ETH proposal queued by the Safe on 9 Dec 2026 belongs to the v1 RelayerParams; v2 RelayerParams has no queued proposal yet (proposalCount 0, checked 11 Dec 2026), so GO_LIVE_ETH has to be queued again on v2 and executed after the timelock. The two initial relayers 0x199734feE040CEB0853246d8f96713A5E93d1990 and 0x4E89F34c8560C5a52B887b373bD0ba5b17fDE128 were admitted at deploy (admitInitial) and are not bonded yet. EPH credits stay closed until at least 30 days after GO_LIVE_ETH executes and a separate timelocked vote opens them. No independent security review has been done; Sirius decided on 9 Dec 2026 to deploy without one (docs/MAINNET_KIT.md). The Privacy Pools sinks (src/sinks/) are not deployed on mainnet.
 
