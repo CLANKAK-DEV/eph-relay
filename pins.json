@@ -1,6 +1,6 @@
 {
   "comment": "Expected runtime code of the eph-relay contracts. maskedCodehash = keccak256(runtime code with immutable slots zeroed). Checked by scripts/pins-check.sh.",
-  "sourceCommit": "79b0bf674ba0719874394a7247d3ae71d0e63e56",
+  "sourceCommit": "acc66ba57010962b221c256e7eb940b5cb6712a1",
   "build": {
     "evmVersion": "prague",
     "viaIR": true,
@@ -60,7 +60,7 @@
           32
         ]
       ],
-      "maskedCodehash": "0xaf21c8dcf5508c1be8db48635d4236a170e0c7523a759477c98e6a1c32cd3087",
+      "maskedCodehash": "0xe37a08f8164bbe637aef98926fe72a6e60df83107010a3653c38b80ca71e3acd",
       "compiler": "0.8.28+commit.7893614a"
     },
     "forwarder": {
@@ -116,7 +116,7 @@
           32
         ]
       ],
-      "maskedCodehash": "0xd637163457a455243b377c009f20f03382f6e9673e6f1a001b0bc74aa9f363ce",
+      "maskedCodehash": "0xba48815eb933d810d5e5fa3db71236731fc789a388b4bbd848c9758c18c72826",
       "compiler": "0.8.28+commit.7893614a"
     },
     "registry": {
@@ -212,7 +212,7 @@
           32
         ]
       ],
-      "maskedCodehash": "0x3429649e1645c918411d981bbbd6095dfaddca7ee40be7edf03e58c7b4ff4656",
+      "maskedCodehash": "0x476aa2e37eaa8476dc50b3940980f6bf243a18ba0e9b14e747903e14ee942d00",
       "compiler": "0.8.28+commit.7893614a"
     },
     "tank": {
@@ -280,7 +280,7 @@
           32
         ]
       ],
-      "maskedCodehash": "0x1a1561ad5c6acbd98ee77d1b5113b25f2d5730b816989f8b5048474ebc1ef461",
+      "maskedCodehash": "0x1fb726b6f1a2cb166a7735c6b94518d396e14d51af2e1484f57b42676dd7473e",
       "compiler": "0.8.28+commit.7893614a"
     },
     "delegate": {

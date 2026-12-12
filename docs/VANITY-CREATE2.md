@@ -44,3 +44,11 @@ Contracts reference each other in constructors (params, then forwarder, registry
 ## Side note found while reading
 
 `StealthForwarder` charges the integrator `msg.data.length * 16` gas for calldata (`tank.settle`). That is the non-zero byte price for every byte: it overcharges zero bytes under standard pricing and undercharges floor-priced calls today (40 gas per non-zero byte) and after EIP-7976 (64 per byte). Worth a look in v3; not changed here.
+
+## Decision for v3 (12 Dec 2026): explicit deployer argument
+
+Option 1 is implemented on `feat/2026-12-12-v3-explicit-deployer`. `RelayerParams` and `StealthForwarder` take `deployer_` as their last constructor argument (zero is refused) and gate `admitInitial()`, `wire()`, `wireTank()` and the forwarder's `wire()` on it instead of `msg.sender`. `script/DeployMainnet.s.sol` and `script/DeploySepolia.s.sol` pass the broadcasting address, so a plain deploy behaves as before.
+
+`test/VanityCreate2.t.sol` checks that, through the public factory, the named deployer can wire and the factory cannot. It also checks that a replayed (front-run) factory call lands at the same address with the same deployer and is harmless, that a different deployer gives a different address, and that a zero deployer is refused.
+
+Mine v3 salts only after this change, with the final constructor args (the deployer is part of the init code). The v2 contracts on mainnet keep the old constructor, so `script/mainnet/50-etherscan-verify.sh` stays as it is for v2.

@@ -56,8 +56,8 @@ contract RegistryTest is Base {
 
     /// @dev Launch-day path: admitInitial before wire(), then register in the same block as the deploy. No timelock wait.
     function test_initialRelayers_registerRightAfterDeploy_noTimelock() public {
-        RelayerParams p = new RelayerParams(gov, bountyPool, 2 days, 30 days, false);
-        StealthForwarder f = new StealthForwarder(p, ISignatureTransfer(permit2));
+        RelayerParams p = new RelayerParams(gov, bountyPool, 2 days, 30 days, false, address(this));
+        StealthForwarder f = new StealthForwarder(p, ISignatureTransfer(permit2), address(this));
         RelayerRegistry r = new RelayerRegistry(address(eph), p, f);
         address[] memory a = new address[](2);
         a[0] = relayer;

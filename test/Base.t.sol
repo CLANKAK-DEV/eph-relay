@@ -56,8 +56,8 @@ abstract contract Base is Test {
         noret = new NoReturnToken();
         permit2 = deployCode("Permit2.sol:Permit2");
 
-        params = new RelayerParams(gov, bountyPool, 2 days, 30 days, false);
-        fwd = new StealthForwarder(params, ISignatureTransfer(permit2));
+        params = new RelayerParams(gov, bountyPool, 2 days, 30 days, false, address(this));
+        fwd = new StealthForwarder(params, ISignatureTransfer(permit2), address(this));
         registry = new RelayerRegistry(address(eph), params, fwd);
         spot = new MockSpot();
         spot.set(PRICE);
