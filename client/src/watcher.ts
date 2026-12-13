@@ -281,7 +281,9 @@ export function viemOps(relayer: Relayer, params: Address, opts: { onExecutable?
   const me = relayer.address;
   const args = (ev: ChallengeEvent) => [me, ev.withdrawal, ev.stealthSig, ev.pull] as const;
   const ops: ChainOps = {
-    blockNumber: () => pub.getBlockNumber(),
+    // cacheTime 0: viem caches getBlockNumber for one polling interval (4 s). A stale head makes the scan skip the newest
+    // blocks for that long, so a fresh Challenged event would be seen up to a full poll late, or missed by a one-shot scan.
+    blockNumber: () => pub.getBlockNumber({ cacheTime: 0 }),
     async challengedLogs(fromBlock, toBlock) {
       const logs = await pub.getLogs({ address: reg, event: challengedEvent, args: { relayer: me }, fromBlock, toBlock, strict: true } as never);
       return (logs as any[]).map((l) => ({

@@ -94,13 +94,6 @@ test("watcher on anvil: rebuts a drained challenge and relays an executable one"
 
     const w = new ChallengeWatcher(viemOps(relayer, params.address), { log: () => {}, pollMs: 50, backoffBaseMs: 50, backoffMaxMs: 200 });
     const started = await w.scanOnce();
-    if (started.length !== 2) {
-      const head = await pub.getBlockNumber();
-      const raw = await pub.getLogs({ address: reg.address, fromBlock: 0n, toBlock: head } as never);
-      const ch = raw.filter((l) => l.topics[0] === keccak256(toHex("Challenged(bytes32,address,(address,address,address,uint256,address,uint256,uint256,uint256,address,uint256),bytes,(uint8,uint256,uint8,bytes32,bytes32))")));
-      console.error("DEBUG scan", JSON.stringify({ head: head.toString(), started: started.length, logsOnRegistry: raw.length, port: PORT, chainId: await pub.getChainId(), code: ((await pub.getCode({ address: reg.address })) ?? "0x").length, aDigest: a.digest, bDigest: b.digest, topics: raw.map((l) => l.topics[0]?.slice(0, 10)) }));
-      void ch;
-    }
     assert.equal(started.length, 2, "both Challenged events found");
     const out = await w.drain();
     const byDigest = (d: Hex) => [...out.entries()].find(([k]) => k.startsWith(d.toLowerCase()))![1];
