@@ -39,11 +39,17 @@ jobs:
         working-directory: client
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: foundry-rs/foundry-toolchain@v1
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: client/package-lock.json
+      # watcher and server tests load ABIs and bytecode from the Foundry output
+      - run: forge build
+        working-directory: .
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
