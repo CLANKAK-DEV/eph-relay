@@ -1,6 +1,6 @@
 **ephemeral relay network and gas tank: specification v0.1 (draft, unreviewed)**
 
-Status: draft for review, v0.2 (applies Sirius's decisions of 8.12.2026, section 11). Mainnet status (updated 10.12.2026): the contracts were deployed on Ethereum mainnet on 9.12.2026 (addresses in deployments/mainnet.json and README). ETH credits are not live: the timelocked GO_LIVE_ETH proposal was queued on 9.12.2026 and can be executed from 11.12.2026, 16:32 Europe/Bratislava. EPH credits stay closed (section 6). No independent security review has happened. Sirius waived it for this deployment on 9.12.2026 (docs/MAINNET_KIT.md); it is his decision, not a review result. The Sepolia deploy script and smoke test are in docs/SEPOLIA_SMOKE.md.
+Status: draft for review, v0.2 (applies Sirius's decisions of 8.12.2026, section 11). Mainnet status (updated 13.12.2026): first deployed on Ethereum mainnet on 9.12.2026 and redeployed as v2 on 11.12.2026 (addresses in deployments/mainnet.json and README). eph-relay v2 is live on Ethereum mainnet since 13.12.2026, 21:19 CET: the timelocked GO_LIVE_ETH proposal executed on the v2 RelayerParams in tx 0xd10f39f3f441579d2d9a9db3ce2367dfc873438d315fba4835576adc2b798f34 (block 26623684), so ETH credits are live. EPH credits stay closed until at least 30 days after that and a separate timelocked vote opens them (section 6). Independent review is being scoped, not done yet. The Sepolia deploy script and smoke test are in docs/SEPOLIA_SMOKE.md.
 
 ---
 
