@@ -77,8 +77,8 @@ contract DeployMainnet is Script {
         address deployer = msg.sender;
         require(deployer != governor, "deployer must not be the governor");
 
-        RelayerParams params = new RelayerParams(governor, pool, TIMELOCK, EPH_DELAY, ethOnly, deployer);
-        StealthForwarder fwd = new StealthForwarder(params, ISignatureTransfer(PERMIT2), deployer);
+        RelayerParams params = new RelayerParams(governor, pool, TIMELOCK, EPH_DELAY, ethOnly);
+        StealthForwarder fwd = new StealthForwarder(params, ISignatureTransfer(PERMIT2));
         RelayerRegistry registry = new RelayerRegistry(EPH, params, fwd);
         V4SpotSource source;
         SampledTwapOracle oracle;

@@ -56,8 +56,8 @@ contract RegistryTest is Base {
 
     /// @dev Launch-day path: admitInitial before wire(), then register in the same block as the deploy. No timelock wait.
     function test_initialRelayers_registerRightAfterDeploy_noTimelock() public {
-        RelayerParams p = new RelayerParams(gov, bountyPool, 2 days, 30 days, false, address(this));
-        StealthForwarder f = new StealthForwarder(p, ISignatureTransfer(permit2), address(this));
+        RelayerParams p = new RelayerParams(gov, bountyPool, 2 days, 30 days, false);
+        StealthForwarder f = new StealthForwarder(p, ISignatureTransfer(permit2));
         RelayerRegistry r = new RelayerRegistry(address(eph), p, f);
         address[] memory a = new address[](2);
         a[0] = relayer;
@@ -157,7 +157,7 @@ contract RegistryTest is Base {
         assertEq(eph.balanceOf(watcher), 100e18 + slash / 10);
         assertEq(eph.balanceOf(bountyPool) - poolBefore, slash - slash / 10);
         assertEq(eph.balanceOf(0x000000000000000000000000000000000000dEaD), 0, "nothing is burned");
-        assertFalse(registry.isActive(relayer), "bond below MIN_BOND, relayer must top up");
+        assertTrue(registry.isActive(relayer), "RELAY-01: one slash keeps a MIN_BOND relayer active (activeFloor)");
     }
 
     function test_slashLate_onTimeIsNotAFault() public {

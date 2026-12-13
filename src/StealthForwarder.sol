@@ -118,15 +118,14 @@ contract StealthForwarder is EIP712 {
     error RelayerNotActive();
     error DelegateFailed();
     error SinkMismatch();
-    error ZeroDeployer();
+    /// @dev Raised by probe() when the withdrawal would have executed. probe() always reverts.
+    error Executable();
+    error OnlyRegistry();
 
-    constructor(RelayerParams params_, ISignatureTransfer permit2_, address deployer_)
-        EIP712("ephemeral StealthForwarder", "1")
-    {
-        if (deployer_ == address(0)) revert ZeroDeployer();
+    constructor(RelayerParams params_, ISignatureTransfer permit2_) EIP712("ephemeral StealthForwarder", "1") {
         params = params_;
         permit2 = permit2_;
-        _deployer = deployer_; // explicit, not msg.sender: a CREATE2 factory deploy must leave wire() to our deployer
+        _deployer = msg.sender;
     }
 
     function wire(IRegistryView registry_, IGasTank tank_) external {
@@ -162,8 +161,18 @@ contract StealthForwarder is EIP712 {
         returns (bytes32 digest)
     {
         uint256 gasStart = gasleft();
-        digest = _withdraw(w, stealthSig, p, fee, sp);
+        digest = _withdraw(w, stealthSig, p, fee, sp.integrator, msg.sender);
         _meter(sp, digest, gasStart);
+    }
+
+    /// @notice Dry run for the registry: runs the exact withdraw path (signature, time and exclusivity checks, pull)
+    ///         as if `asRelayer` executed it with fee 0 and no sponsor, then always reverts. Revert data Executable()
+    ///         means the withdrawal would have gone through right now. Every state change, including token moves,
+    ///         permit nonces and the once-per-tx flag, is rolled back by the revert.
+    function probe(Withdrawal calldata w, bytes calldata stealthSig, Pull calldata p, address asRelayer) external {
+        if (msg.sender != address(registry)) revert OnlyRegistry();
+        _withdraw(w, stealthSig, p, 0, address(0), asRelayer);
+        revert Executable();
     }
 
     /// @notice Same as withdraw, then forwards what landed at w.recipient through a sink in the same transaction,
@@ -183,7 +192,7 @@ contract StealthForwarder is EIP712 {
     ) external returns (bytes32 digest) {
         uint256 gasStart = gasleft();
         if (sink.sinkAddress(sinkParams) != w.recipient) revert SinkMismatch();
-        digest = _withdraw(w, stealthSig, p, fee, sp);
+        digest = _withdraw(w, stealthSig, p, fee, sp.integrator, msg.sender);
         address[] memory tokens = new address[](1);
         tokens[0] = w.token;
         sink.settle(sinkParams, tokens);
@@ -209,20 +218,26 @@ contract StealthForwarder is EIP712 {
         return a.code;
     }
 
-    function _withdraw(Withdrawal calldata w, bytes calldata stealthSig, Pull calldata p, uint256 fee, Sponsor calldata sp)
-        private
-        returns (bytes32 digest)
-    {
+    /// @param by The relayer: checked against exclusivity, paid the fee and recorded as executor. msg.sender on the
+    ///        real paths, the relayer under test on probe().
+    function _withdraw(
+        Withdrawal calldata w,
+        bytes calldata stealthSig,
+        Pull calldata p,
+        uint256 fee,
+        address integrator,
+        address by
+    ) private returns (bytes32 digest) {
         _once();
         if (block.timestamp < w.notBefore) revert NotYet();
         if (block.timestamp > w.deadline) revert Expired();
-        if (w.exclusiveRelayer != address(0) && block.timestamp < w.exclusiveUntil && msg.sender != w.exclusiveRelayer) {
+        if (w.exclusiveRelayer != address(0) && block.timestamp < w.exclusiveUntil && by != w.exclusiveRelayer) {
             revert Exclusive();
         }
         if (fee > w.maxFee || fee * 10_000 > w.amount * params.get(RelayerParams.Param.MAX_FEE_BPS)) revert FeeTooHigh();
-        if (sp.integrator != address(0)) {
+        if (integrator != address(0)) {
             if (fee != 0) revert SponsoredMustBeFree();
-            if (!registry.isActive(msg.sender)) revert RelayerNotActive();
+            if (!registry.isActive(by)) revert RelayerNotActive();
         }
 
         digest = hashWithdrawal(w);
@@ -236,11 +251,11 @@ contract StealthForwarder is EIP712 {
             }
             revert BadSigner();
         }
-        executions[digest] = Execution(uint64(block.timestamp), msg.sender);
+        executions[digest] = Execution(uint64(block.timestamp), by);
 
-        _pull(w, p, fee);
+        _pull(w, p, fee, by);
 
-        emit Withdrawn(digest, w.stealth, msg.sender, w.token, w.amount, fee, p.mode, sp.integrator);
+        emit Withdrawn(digest, w.stealth, by, w.token, w.amount, fee, p.mode, integrator);
     }
 
     /// @dev Metered gas: execution so far plus calldata at 16 gas per byte (an upper bound). Base cost, the
@@ -253,13 +268,13 @@ contract StealthForwarder is EIP712 {
         return executions[digest].at;
     }
 
-    function _pull(Withdrawal calldata w, Pull calldata p, uint256 fee) private {
+    function _pull(Withdrawal calldata w, Pull calldata p, uint256 fee, address by) private {
         uint256 net = w.amount - fee;
         if (p.mode == Mode.PERMIT) {
             // A front-run permit only sets the same allowance, so a failing permit is not fatal.
             try IERC20Permit(w.token).permit(w.stealth, address(this), w.amount, p.permitDeadline, p.v, p.r, p.s) {} catch {}
             w.token.safeTransferFrom(w.stealth, w.recipient, net);
-            if (fee != 0) w.token.safeTransferFrom(w.stealth, msg.sender, fee);
+            if (fee != 0) w.token.safeTransferFrom(w.stealth, by, fee);
         } else if (p.mode == Mode.PERMIT2) {
             ISignatureTransfer.TokenPermissions[] memory permitted = new ISignatureTransfer.TokenPermissions[](2);
             permitted[0] = ISignatureTransfer.TokenPermissions(w.token, w.amount);
@@ -267,7 +282,7 @@ contract StealthForwarder is EIP712 {
             ISignatureTransfer.SignatureTransferDetails[] memory details =
                 new ISignatureTransfer.SignatureTransferDetails[](2);
             details[0] = ISignatureTransfer.SignatureTransferDetails(w.recipient, net);
-            details[1] = ISignatureTransfer.SignatureTransferDetails(msg.sender, fee);
+            details[1] = ISignatureTransfer.SignatureTransferDetails(by, fee);
             permit2.permitTransferFrom(
                 ISignatureTransfer.PermitBatchTransferFrom(permitted, p.permit2Nonce, p.permit2Deadline),
                 details,
@@ -276,7 +291,7 @@ contract StealthForwarder is EIP712 {
             );
         } else {
             if (!IStealthDelegate(w.stealth).pull(w.token, w.recipient, net)) revert DelegateFailed();
-            if (fee != 0 && !IStealthDelegate(w.stealth).pull(w.token, msg.sender, fee)) revert DelegateFailed();
+            if (fee != 0 && !IStealthDelegate(w.stealth).pull(w.token, by, fee)) revert DelegateFailed();
         }
     }
 

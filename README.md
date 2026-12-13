@@ -72,16 +72,16 @@ npx tsx --test test/*.test.ts
 npx tsx scripts/e2e-anvil.ts
 ```
 
-forge test runs 169 tests (checked 10 Dec 2026), including 3 invariant properties. 3 more mainnet fork tests are skipped unless MAINNET_FORK_RPC_URL is set. The client tests check signing. The e2e script does a full local run on anvil (Prague rules) and writes docs/GAS.md.
+forge test runs 183 tests (checked 13 Dec 2026), including 3 invariant properties. 3 more mainnet fork tests are skipped unless MAINNET_FORK_RPC_URL is set. The client tests check signing. The e2e script does a full local run on anvil (Prague rules) and writes docs/GAS.md.
 
 The end-to-end script starts its own anvil and generates fresh keys for every actor. It reads no keystore and touches no public network.
 
 **Layout**
 
-- src/StealthForwarder.sol: signed withdrawals, permit, Permit2 and EIP-7702 pull modes, one withdrawal per transaction
+- src/StealthForwarder.sol: signed withdrawals, permit, Permit2 and EIP-7702 pull modes, one withdrawal per transaction; probe() dry run used by the registry for RELAY-01 challenges
 - src/sinks/: PrivacyPoolsSink and CloneSink (vendored from 7702-receive), for withdrawToSink straight into a 0xbow Privacy Pools deposit (SPEC section 4a)
 - src/StealthDelegate.sol: EIP-7702 delegation target, pull() for the forwarder only
-- src/RelayerRegistry.sol: $EPH bonds, receipts, standing policies, slashing by proof of execution
+- src/RelayerRegistry.sol: $EPH bonds, receipts, standing policies, slashing by proof of execution; RELAY-01 fix: challenges only for executable withdrawals, proveUnexecutable() rebuttal, activeFloor()
 - src/GasTank.sol: ETH value credits bought with ETH or $EPH, vouchers, relayer payouts
 - src/RelayerParams.sol: governed parameters, hard bounds, timelock
 - src/oracle/: sampled TWAP and Uniswap v4 spot source
@@ -121,3 +121,37 @@ License: [MIT](LICENSE).
 **Mainnet kit**
 
 See docs/MAINNET_KIT.md and script/mainnet/. Deploy script: script/DeployMainnet.s.sol (chain id 1 only). Fork rehearsal: client/scripts/smoke-mainnet-fork.ts.
+
+**Challenge watcher (relayer daemon)**
+
+`client/src/watcher.ts` watches `RelayerRegistry.Challenged` for one relayer and answers every challenge before
+its window plus `LATE_GRACE` ends: while the withdrawal is executable it relays it (the honest answer); once it
+is not (stealth drained, permit or delegation revoked) it posts `proveUnexecutable`, so the bond cannot be
+slashed. Transient RPC errors are retried with capped exponential backoff and jitter, the gas limit is capped
+(`MAX_GAS`), and the gas price is capped (`MAX_FEE_GWEI`), with a higher cap only in the last 10 minutes
+(`URGENT_MAX_FEE_GWEI`). Run it with `npm run watch` in `client/` (see `client/scripts/watch-challenges.ts`;
+chain 1 needs `ALLOW_MAINNET=1`). Tests: `client/test/watcher.test.ts` (state machine) and
+`client/test/watcher.anvil.test.ts` (real contracts on a local anvil).
+
+**HTTP relay server**
+
+`client/src/server.ts` (entry `client/scripts/serve.ts`) is a small HTTP front end for the same relayer key as the
+watcher. No new dependencies (node:http + viem).
+
+- `GET /health` -> `{ ok, chainId, relayer, contracts, uptimeSec }`
+- `GET /status` -> live config (fee floor and caps, rate limit, dry-run flag), relayer balance, counters (accepted, submitted, failed, rejected, rateLimited, dryRun)
+- `POST /relay` -> body `{ withdrawal, stealthSig, pull, authorization?, sponsor?, sink? }`, numbers as decimal strings (a `Withdrawal` + `Pull` as in `src/types.ts`). Unknown fields are rejected.
+  Checks, in order: rate limit per IP (429), optional Bearer key (401), JSON content-type and body cap (415/413), strict schema (400), deadline, notBefore, exclusive relayer, token allowlist, fee bps cap, duplicate (409), network gas price cap (503), `Relayer.validate` (fee floor vs signed `maxFee`, gas estimate, EIP-8151 signer class), gas cap, then an `eth_call` of the exact transaction (422 on revert). With `RELAY_DRY_RUN=true` it stops there and answers `{ ok, dryRun: true, fee, gas }`. Live, it signs a Receipt and sends one transaction at a time, answering `{ txHash, receipt, receiptSignature }`.
+
+It binds to 127.0.0.1 by default; live mode on another `HOST` requires `RELAY_API_KEY`. Chain 1 needs `ALLOW_MAINNET=1`.
+Config: `client/.env.example`. Tests: `client/test/server.test.ts` (stubbed relayer over real HTTP) and `client/test/server.anvil.test.ts` (real contracts on anvil: dry run moves nothing, live relays, bad signature rejected).
+
+Run next to the watcher, with `FORWARDER`, `REGISTRY`, `TANK` and `PARAMS` pointing to the v2 mainnet contracts:
+
+```
+cd client && npm install
+set -a; . ./.env; set +a          # RPC_URL, FORWARDER, REGISTRY, TANK, PARAMS, RELAYER_PRIVATE_KEY, ALLOW_MAINNET=1
+npm run watch                      # terminal 1: challenge watcher
+RELAY_DRY_RUN=true npm run serve   # terminal 2: dry run first; curl localhost:8787/health
+RELAY_DRY_RUN=false npm run serve  # go live after a dry-run POST /relay returned ok
+```
