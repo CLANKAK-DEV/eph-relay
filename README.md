@@ -60,7 +60,7 @@ One row per contract: its verified code on Etherscan and its source on Sourcify.
 
 The v1 mainnet contracts of 9 Dec 2026 are superseded and not listed. The Safe row is its SafeProxy, verified as such.
 
-Launch state: ETH credits are live since 13 Dec 2026, 21:19 CET, when the timelocked GO_LIVE_ETH proposal executed on the v2 RelayerParams ([activation tx](https://etherscan.io/tx/0xd10f39f3f441579d2d9a9db3ce2367dfc873438d315fba4835576adc2b798f34), block 26623684). The two initial relayers 0x199734feE040CEB0853246d8f96713A5E93d1990 and 0x4E89F34c8560C5a52B887b373bD0ba5b17fDE128 were admitted at deploy (admitInitial) and are not bonded yet. EPH credits stay closed until at least 30 days after ETH credits went live and a separate timelocked vote opens them. Independent review is being scoped, not done yet. The Privacy Pools sinks (src/sinks/) are not deployed on mainnet.
+Launch state: ETH credits are live since 13 Dec 2026, 21:19 CET, when the timelocked GO_LIVE_ETH proposal executed on the v2 RelayerParams ([activation tx](https://etherscan.io/tx/0xd10f39f3f441579d2d9a9db3ce2367dfc873438d315fba4835576adc2b798f34), block 26623684). The two initial relayers 0x199734feE040CEB0853246d8f96713A5E93d1990 and 0x4E89F34c8560C5a52B887b373bD0ba5b17fDE128 were admitted at deploy (admitInitial) and each bonded 1,000,000 EPH on 11 Dec 2026 (RelayerRegistry.register, so the registry holds 2,000,000 EPH; read on chain at block 26,629,534 on 14 Dec 2026). EPH credits stay closed until at least 30 days after ETH credits went live and a separate timelocked vote opens them. Independent review is being scoped, not done yet. The Privacy Pools sinks (src/sinks/) are not deployed on mainnet.
 
 **Run**
 
