@@ -54,7 +54,7 @@ test("health and status", () => run({}, stub(), async (u) => {
   assert.equal(h.ok, true); assert.equal(h.chainId, 31337); assert.equal(h.relayer, A(0xabc));
   assert.equal(h.contracts.forwarder, A(0xf)); assert.equal(typeof h.uptimeSec, "number");
   const s = await (await fetch(`${u}/status`)).json() as any;
-  assert.equal(s.dryRun, true); assert.deepEqual(s.counters, { accepted: 0, submitted: 0, failed: 0, rejected: 0, rateLimited: 0, dryRun: 0 });
+  assert.equal(s.dryRun, true); assert.deepEqual(s.counters, { accepted: 0, submitted: 0, failed: 0, rejected: 0, rateLimited: 0, dryRun: 0, reverted: 0, feeShort: 0, unconfirmed: 0 });
   assert.equal(s.balanceWei, "1000000000000000000"); assert.equal(s.config.minFeeBps, "50");
   assert.equal((await fetch(`${u}/nope`)).status, 404);
   assert.equal((await fetch(`${u}/relay`)).status, 405);

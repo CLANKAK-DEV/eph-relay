@@ -18,7 +18,32 @@ export interface RelayerLike {
   /** Current fee caps from the node, in wei. */
   maxFeePerGas(): Promise<bigint>;
   balance(): Promise<bigint>;
+  /**
+   * V1-REL-01 hardening: wait for the mined receipt of a relay tx and report what actually happened on chain.
+   * Optional so stubs and old adapters keep working; without it the server cannot tell a revert from a success.
+   */
+  confirm?(txHash: Hex, req: RelayRequest, timeoutMs: number): Promise<RelayOutcome>;
+  /** RELAY-01 rebuttal for a receipted withdrawal that can no longer execute. Throws if it is still executable. */
+  proveUnexecutable?(req: RelayRequest): Promise<Hex>;
 }
+
+/** What the chain says about one relay tx. */
+export type RelayOutcome = {
+  status: "success" | "reverted";
+  /** A Withdrawn event from our forwarder with this withdrawal digest is in the receipt. */
+  executed: boolean;
+  /** Sum of ERC-20 Transfer logs of withdrawal.token to the relayer in this receipt. */
+  feeReceived: bigint;
+};
+
+/** Stable error codes, in the style of the 0xbow relayer fixes (privacy-pools-core PR 142). */
+export const ERR = {
+  REVERTED: "TRANSACTION_REVERTED",
+  NOT_EXECUTED: "WITHDRAWAL_NOT_EXECUTED",
+  FEE_NOT_RECEIVED: "RELAY_FEE_NOT_RECEIVED",
+  IN_FLIGHT: "REQUEST_IN_FLIGHT",
+  AMOUNT_LOW: "AMOUNT_LOW",
+} as const;
 
 export type ServerConfig = {
   dryRun: boolean;
@@ -37,6 +62,8 @@ export type ServerConfig = {
   /** Trust X-Forwarded-For (only behind your own reverse proxy / tunnel). */
   trustProxy: boolean;
   corsOrigin?: string;
+  /** How long a live relay waits for its mined receipt before answering, ms. Only used when the relayer has confirm(). */
+  confirmTimeoutMs: number;
 };
 
 export const DEFAULTS: Omit<ServerConfig, "dryRun"> = {
@@ -46,15 +73,30 @@ export const DEFAULTS: Omit<ServerConfig, "dryRun"> = {
   maxBodyBytes: 16 * 1024,
   rateLimit: { max: 20, windowMs: 60_000 },
   trustProxy: false,
+  confirmTimeoutMs: 90_000,
 };
 
-export type Counters = { accepted: number; submitted: number; failed: number; rejected: number; rateLimited: number; dryRun: number };
+export type Counters = {
+  accepted: number; submitted: number; failed: number; rejected: number; rateLimited: number; dryRun: number;
+  /** Mined but reverted, or mined without our Withdrawn event. */
+  reverted: number;
+  /** Mined and executed, but the fee transfer to the relayer was below the quoted fee. */
+  feeShort: number;
+  /** Sent, but no receipt within confirmTimeoutMs (still pending, outcome unknown). */
+  unconfirmed: number;
+};
 
 export class RelayServer {
-  readonly counters: Counters = { accepted: 0, submitted: 0, failed: 0, rejected: 0, rateLimited: 0, dryRun: 0 };
+  readonly counters: Counters = { accepted: 0, submitted: 0, failed: 0, rejected: 0, rateLimited: 0, dryRun: 0, reverted: 0, feeShort: 0, unconfirmed: 0 };
   readonly startedAt = Date.now();
   private hits = new Map<string, number[]>();
-  private seen = new Map<string, number>(); // withdrawal digest -> unix ms, dedupe
+  private seen = new Map<string, number>(); // withdrawal digest and stealth+nonce key -> unix ms, dedupe
+  /**
+   * In-flight lock on (chainId, stealth, nonce), taken before the first await. The forwarder accepts each
+   * (stealth, nonce) once, so this is our nullifier: two concurrent requests for the same nonce (even with a
+   * different fee cap or deadline, so a different digest) can never both reach validate, receipt and submit.
+   */
+  private inflight = new Set<string>();
   private chain: Promise<any> = Promise.resolve(); // serialises live sends (one nonce at a time)
   private server?: Server;
 
@@ -244,8 +286,30 @@ export class RelayServer {
     if (this.cfg.tokenAllowlist && !this.cfg.tokenAllowlist.has(w.token.toLowerCase())) return reject(422, "token not allowed");
     if (w.maxFee * 10_000n > w.amount * this.cfg.maxFeeBps) return reject(422, `maxFee above ${this.cfg.maxFeeBps} bps of amount`);
     const digest = this.relayer.digest(w);
-    const prev = this.seen.get(digest);
-    if (prev !== undefined && this.now() - prev < 10 * 60_000) return reject(409, "duplicate request");
+    const nonceKey = `${this.relayer.chainId}:${w.stealth.toLowerCase()}:${w.nonce}`;
+    const recent = (k: string) => {
+      const t = this.seen.get(k);
+      return t !== undefined && this.now() - t < 10 * 60_000;
+    };
+    if (recent(digest) || recent(nonceKey)) return reject(409, "duplicate request");
+    if (this.inflight.has(nonceKey)) return reject(409, ERR.IN_FLIGHT);
+    this.inflight.add(nonceKey);
+    try {
+      return await this.relayLocked(res, rr, digest, nonceKey, nowSec, reject);
+    } finally {
+      this.inflight.delete(nonceKey);
+    }
+  }
+
+  private async relayLocked(
+    res: ServerResponse,
+    rr: RelayRequest,
+    digest: Hex,
+    nonceKey: string,
+    nowSec: bigint,
+    reject: (code: number, error: string) => void,
+  ) {
+    const w = rr.withdrawal;
 
     // Validation + simulation (estimateGas and eth_call). Nothing is broadcast here.
     let fee: bigint, gas: bigint;
@@ -259,6 +323,8 @@ export class RelayServer {
       if (gas > this.cfg.maxGas) return reject(422, `gas ${gas} above cap ${this.cfg.maxGas}`);
       const sponsored = !!rr.sponsor && rr.sponsor.integrator !== NO_SPONSOR.integrator;
       if (!sponsored && fee > w.maxFee) return reject(422, "fee above signed maxFee");
+      // A relayer with a fee floor never works for free: an amount so small the fee rounds to 0 is refused.
+      if (!sponsored && fee === 0n && this.relayer.cfg.minFeeBps > 0n) return reject(422, `${ERR.AMOUNT_LOW}: fee rounds to 0`);
       if (fee * 10_000n > w.amount * this.cfg.maxFeeBps) return reject(422, "fee above relayer cap");
       await this.relayer.simulate(rr, fee);
     } catch (e) {
@@ -266,6 +332,7 @@ export class RelayServer {
     }
     this.counters.accepted++;
     this.seen.set(digest, this.now());
+    this.seen.set(nonceKey, this.now());
     if (this.seen.size > 5_000) for (const [k, t] of this.seen) if (this.now() - t > 10 * 60_000) this.seen.delete(k);
 
     if (this.cfg.dryRun) {
@@ -281,10 +348,52 @@ export class RelayServer {
         return { receipt, signature, txHash };
       }));
       this.counters.submitted++;
-      return this.json(res, 200, { ok: true, dryRun: false, fee, gas, withdrawal: digest, txHash: result.txHash, receipt: result.receipt, receiptSignature: result.signature });
+      const sent = { fee, gas, withdrawal: digest, txHash: result.txHash, receipt: result.receipt, receiptSignature: result.signature };
+      if (!this.relayer.confirm) return this.json(res, 200, { ok: true, dryRun: false, confirmed: false, ...sent });
+
+      // V1-REL-01: a mined receipt is not a success. viem's waitForTransactionReceipt returns reverted receipts
+      // normally, so check status, check our Withdrawn event, and check that the fee really arrived.
+      let out: RelayOutcome;
+      try {
+        out = await this.relayer.confirm(result.txHash, rr, this.cfg.confirmTimeoutMs);
+      } catch (e) {
+        this.counters.unconfirmed++;
+        console.error("[relay-server] unconfirmed", result.txHash, shortErr(e));
+        return this.json(res, 202, { ok: true, dryRun: false, confirmed: false, pending: true, ...sent });
+      }
+      if (out.status !== "success" || !out.executed) {
+        this.counters.reverted++;
+        const code = out.status !== "success" ? ERR.REVERTED : ERR.NOT_EXECUTED;
+        // We signed a Receipt, so the bond is on the line. Post the RELAY-01 rebuttal if the withdrawal can no
+        // longer execute; if it still can, unblock the nonce so the client may retry and we can honour the receipt.
+        let rebuttalTx: Hex | undefined;
+        let stillExecutable = false;
+        if (this.relayer.proveUnexecutable) {
+          try {
+            rebuttalTx = await this.relayer.proveUnexecutable(rr);
+          } catch (e) {
+            stillExecutable = /StillExecutable|Executable\(\)/.test(shortErr(e));
+            console.error("[relay-server] rebuttal not sent", result.txHash, shortErr(e));
+          }
+        }
+        if (stillExecutable) {
+          this.seen.delete(digest);
+          this.seen.delete(nonceKey);
+        }
+        console.error("[relay-server]", code, result.txHash);
+        return this.json(res, 502, { ok: false, error: code, retryable: stillExecutable, rebuttalTx, ...sent });
+      }
+      const sponsored = !!rr.sponsor && rr.sponsor.integrator !== NO_SPONSOR.integrator;
+      if (!sponsored && out.feeReceived < fee) {
+        this.counters.feeShort++;
+        console.error("[relay-server]", ERR.FEE_NOT_RECEIVED, result.txHash, String(out.feeReceived), "<", String(fee));
+        return this.json(res, 200, { ok: true, dryRun: false, confirmed: true, warning: ERR.FEE_NOT_RECEIVED, ...sent });
+      }
+      return this.json(res, 200, { ok: true, dryRun: false, confirmed: true, ...sent });
     } catch (e) {
       this.counters.failed++;
       this.seen.delete(digest);
+      this.seen.delete(nonceKey);
       return this.json(res, 502, { ok: false, error: `submit failed: ${shortErr(e)}` });
     }
   }
@@ -308,5 +417,7 @@ export function fromRelayer(r: import("./relayer.js").Relayer): RelayerLike {
     digest: (w) => r.digest(w),
     maxFeePerGas: async () => (await r.pub.estimateFeesPerGas()).maxFeePerGas,
     balance: () => r.pub.getBalance({ address: r.address }),
+    confirm: (h, q, t) => r.confirm(h, q, t),
+    proveUnexecutable: (q) => r.proveUnexecutable(q),
   };
 }

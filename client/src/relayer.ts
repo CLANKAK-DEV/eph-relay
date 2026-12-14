@@ -1,5 +1,6 @@
 import {
   type Account,
+  decodeEventLog,
   type Address,
   type Chain,
   encodeFunctionData,
@@ -150,6 +151,16 @@ export class Relayer {
   }
 
   /**
+   * V1-REL-01 hardening (pattern from the 0xbow relayer fix, privacy-pools-core PR 142): waitForTransactionReceipt
+   * returns reverted receipts normally, so the caller must never treat "mined" as "executed". Returns the receipt
+   * status, whether our forwarder emitted Withdrawn for this exact digest, and the token fee that reached us.
+   */
+  async confirm(txHash: Hex, req: RelayRequest, timeoutMs = 90_000): Promise<{ status: "success" | "reverted"; executed: boolean; feeReceived: bigint }> {
+    const rc = await this.pub.waitForTransactionReceipt({ hash: txHash, timeout: timeoutMs });
+    return outcomeFromLogs(rc.status, rc.logs, { forwarder: this.cfg.forwarder, digest: this.digest(req.withdrawal), token: req.withdrawal.token, relayer: this.address });
+  }
+
+  /**
    * RELAY-01: when a challenged or receipted withdrawal fails to execute (stealth drained, pull revoked), post the
    * rebuttal before the window ends so the bond cannot be slashed later. Simulates first: if the registry still
    * sees the withdrawal as executable this throws StillExecutable and nothing is sent; execute it instead.
@@ -185,4 +196,36 @@ export class Relayer {
   async claimTank() {
     return this.wallet.writeContract({ address: this.cfg.tank, abi: TANK, functionName: "claim", args: [] } as never);
   }
+}
+
+const TRANSFER = [{ type: "event", name: "Transfer", inputs: [{ name: "from", type: "address", indexed: true }, { name: "to", type: "address", indexed: true }, { name: "value", type: "uint256", indexed: false }] }] as const;
+
+/** Pure part of Relayer.confirm, exported for tests. */
+export function outcomeFromLogs(
+  status: "success" | "reverted",
+  logs: readonly { address: Address; topics: readonly Hex[]; data: Hex }[],
+  want: { forwarder: Address; digest: Hex; token: Address; relayer: Address },
+): { status: "success" | "reverted"; executed: boolean; feeReceived: bigint } {
+  if (status !== "success") return { status, executed: false, feeReceived: 0n };
+  const eq = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  let executed = false;
+  let feeReceived = 0n;
+  for (const l of logs) {
+    if (eq(l.address, want.forwarder)) {
+      try {
+        const ev = decodeEventLog({ abi: FWD, data: l.data, topics: l.topics as [Hex, ...Hex[]] }) as unknown as { eventName: string; args: Record<string, unknown> };
+        if (ev.eventName === "Withdrawn" && eq(String(ev.args.withdrawal), want.digest)) executed = true;
+      } catch {
+        /* other forwarder event */
+      }
+    } else if (eq(l.address, want.token)) {
+      try {
+        const ev = decodeEventLog({ abi: TRANSFER, data: l.data, topics: l.topics as [Hex, ...Hex[]] });
+        if (ev.eventName === "Transfer" && eq(ev.args.to, want.relayer)) feeReceived += ev.args.value;
+      } catch {
+        /* not a Transfer */
+      }
+    }
+  }
+  return { status, executed, feeReceived };
 }
