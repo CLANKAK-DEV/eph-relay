@@ -20,7 +20,7 @@ contract RelayerParams {
         LATE_GRACE, // seconds after relayBy before a late delivery counts as a fault
         CLAIM_WINDOW, // seconds after relayBy during which a late delivery can be proven
         LIVENESS_SLASH_BPS, // share of MIN_BOND taken per proven late or missed delivery
-        CLAIMANT_REWARD_BPS, // share of a slash paid to whoever proves it (rest is burned)
+        CLAIMANT_REWARD_BPS, // share of a slash paid to whoever proves it (rest goes to the bounty pool)
         EVIDENCE_SLASH_MAX_BPS, // largest share of a bond a governance ejection may take
         MAX_FEE_BPS, // protocol cap: relayer fee / withdrawn amount
         EPH_HAIRCUT_BPS, // discount applied when credits are bought with EPH
@@ -112,8 +112,8 @@ contract RelayerParams {
         _;
     }
 
-    constructor(address governor_, address bountyPool_, uint256 minTimelock_, uint256 ephCreditDelay_, bool ethCreditsOnly_, address deployer_) {
-        if (bountyPool_ == address(0) || governor_ == address(0) || deployer_ == address(0)) revert BadTarget();
+    constructor(address governor_, address bountyPool_, uint256 minTimelock_, uint256 ephCreditDelay_, bool ethCreditsOnly_) {
+        if (bountyPool_ == address(0) || governor_ == address(0)) revert BadTarget();
         if (minTimelock_ < 1 minutes || ephCreditDelay_ < 1 minutes) revert WeakMainnetConfig();
         if (block.chainid == 1 && (minTimelock_ < MAINNET_MIN_TIMELOCK || ephCreditDelay_ < MAINNET_EPH_CREDIT_DELAY)) {
             revert WeakMainnetConfig();
@@ -123,7 +123,7 @@ contract RelayerParams {
         bountyPool = bountyPool_;
         minTimelock = minTimelock_;
         ephCreditDelay = ephCreditDelay_;
-        _deployer = deployer_; // explicit, not msg.sender: a CREATE2 factory deploy must leave wire() to our deployer
+        _deployer = msg.sender;
         _values[uint8(Param.MIN_BOND)] = 1_000_000e18;
         _values[uint8(Param.UNBOND_DELAY)] = 7 days;
         _values[uint8(Param.LATE_GRACE)] = 120;

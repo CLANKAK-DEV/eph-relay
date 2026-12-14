@@ -1,6 +1,6 @@
 **eph-relay mainnet deploy kit (draft, run by Sirius himself)**
 
-**Decision 9.12.2026: Sirius chose Variant 2 (ETH_ONLY=false): oracle deployed, EPH credits closed at launch, the Safe can open them later by timelocked vote. Sirius explicitly waived the independent security review on 9 Dec 2026. This is his decision, not a review result; the forge tests, the Sepolia run and the fork simulations are not a review.**
+**Decision 9.12.2026: Sirius chose Variant 2 (ETH_ONLY=false): oracle deployed, EPH credits closed at launch, the Safe can open them later by timelocked vote. Independent review is being scoped, not done yet. The forge tests, the Sepolia run and the fork simulations are not a review.**
 
 Status: prepared 8.12.2026, deployed on Ethereum mainnet 9.12.2026 (deployments/mainnet.json). GO_LIVE_ETH queued 9.12.2026, executable from 11.12.2026 16:32 Europe/Bratislava. The text below describes the kit as prepared before the deploy. At preparation time no transaction was signed or sent for this kit. The dry run and the fork simulation read mainnet and write only to a local anvil. SPEC.md still says mainnet happens only after an independent security review and a separate explicit go from Sirius. The kit is the mechanism, not the go.
 
@@ -60,7 +60,7 @@ The relayers post their own 1,000,000 EPH bond (RelayerRegistry.register, after 
 
 After it: `./script/mainnet/40-post-deploy-check.sh` (read only), `./script/mainnet/50-etherscan-verify.sh` (needs ETHERSCAN_API_KEY, no signing), commit deployments/mainnet.json.
 
-Never use treasury, eph_treasury, eph_deployer, canary, aga-deployer or pq-measure with this kit. The deploy script never reads a key from the environment or a file: signing happens only through the keystore you name on the command line.
+Never use an existing treasury or deployer keystore with this kit. The deploy script never reads a key from the environment or a file: signing happens only through the keystore you name on the command line.
 
 **Dry run and fork results (8.12.2026)**
 
@@ -94,7 +94,7 @@ Suggested order, every step needs your separate yes: ADMIT the relayers, lower E
 6. Funding. The deployer needs gas ETH (suggest 0.02 ETH at today's price, 0.1 ETH if gas is above 5 gwei or Sepolia pricing arrives). Each relayer needs 1,000,000 EPH for its bond plus gas ETH. Who supplies ephemeral's own relayer bond is your decision; this kit moves no EPH.
 7. Which relayers to ADMIT first and from which addresses. Admission is closed at launch.
 8. Timing: when to GO_LIVE_ETH, since it starts the 30 day clock for EPH credits.
-9. Review gate. SPEC says no mainnet before an independent security review and your separate go. Sirius explicitly waived the independent review on 9 Dec 2026. The forge tests, the invariant tests, the Sepolia run and this fork run are not a review.
+9. Review gate. SPEC says no mainnet before an independent security review and your separate go. Independent review is being scoped, not done yet. The forge tests, the invariant tests, the Sepolia run and this fork run are not a review.
 10. Legal: SPEC open item 3 (relayer and tank classification in Estonia and the EU) is not closed.
 11. Privacy Pools sinks (SPEC section 4a, open item 0) are not part of this deploy.
 12. Etherscan source verification needs your ETHERSCAN_API_KEY on your Mac (the one on the box is not copied into the kit).

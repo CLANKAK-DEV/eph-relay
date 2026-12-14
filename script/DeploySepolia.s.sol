@@ -37,8 +37,8 @@ contract DeploySepolia is Script {
         TestEPH tEph = new TestEPH();
         TestPlain tPlain = new TestPlain();
         TestSpot spot = new TestSpot();
-        RelayerParams params = new RelayerParams(deployer, pool, TIMELOCK, EPH_DELAY, false, deployer);
-        StealthForwarder fwd = new StealthForwarder(params, ISignatureTransfer(PERMIT2), deployer);
+        RelayerParams params = new RelayerParams(deployer, pool, TIMELOCK, EPH_DELAY, false);
+        StealthForwarder fwd = new StealthForwarder(params, ISignatureTransfer(PERMIT2));
         RelayerRegistry registry = new RelayerRegistry(address(tEph), params, fwd);
         SampledTwapOracle oracle = new SampledTwapOracle(ISpotSource(address(spot)), 10, 60, 1 hours, 1000);
         GasTank tank = new GasTank(address(tEph), params, address(fwd), ITwap(address(oracle)));

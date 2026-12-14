@@ -1,6 +1,6 @@
 **ephemeral relay network and gas tank: specification v0.1 (draft, unreviewed)**
 
-Status: draft for review, v0.2 (applies Sirius's decisions of 8.12.2026, section 11). Mainnet status (updated 10.12.2026): the contracts were deployed on Ethereum mainnet on 9.12.2026 (addresses in deployments/mainnet.json and README). ETH credits are not live: the timelocked GO_LIVE_ETH proposal was queued on 9.12.2026 and can be executed from 11.12.2026, 16:32 Europe/Bratislava. EPH credits stay closed (section 6). No independent security review has happened. Sirius waived it for this deployment on 9.12.2026 (docs/MAINNET_KIT.md); it is his decision, not a review result. The Sepolia deploy script and smoke test are in docs/SEPOLIA_SMOKE.md.
+Status: draft for review, v0.2 (applies Sirius's decisions of 8.12.2026, section 11). Mainnet status (updated 13.12.2026): first deployed on Ethereum mainnet on 9.12.2026 and redeployed as v2 on 11.12.2026 (addresses in deployments/mainnet.json and README). eph-relay v2 is live on Ethereum mainnet since 13.12.2026, 21:19 CET: the timelocked GO_LIVE_ETH proposal executed on the v2 RelayerParams in tx 0xd10f39f3f441579d2d9a9db3ce2367dfc873438d315fba4835576adc2b798f34 (block 26623684), so ETH credits are live. EPH credits stay closed until at least 30 days after that and a separate timelocked vote opens them (section 6). Independent review is being scoped, not done yet. The Sepolia deploy script and smoke test are in docs/SEPOLIA_SMOKE.md.
 
 ---
 
@@ -88,8 +88,8 @@ A relayer makes promises in two forms:
 
 | Fault | Evidence | Who can trigger | Penalty (defaults) |
 |---|---|---|---|
-| Failure to relay a signed request | The relayer's signed Receipt, plus the forwarder's record that the withdrawal executed after relayBy + LATE_GRACE. Late execution by the relayer itself also counts. | Anyone, within CLAIM_WINDOW (default 1 day) after relayBy | LIVENESS_SLASH_BPS of MIN_BOND (2%, so 20,000 EPH). CLAIMANT_REWARD_BPS (10%) of that goes to the prover, the rest goes to the bounty pool (decision 2). Nothing is burned. |
-| Censorship against a published policy | challenge() posts the full signed withdrawal on-chain against relayer R. The registry checks R's policy (token offered, fee at least minFeeBps, deadline leaves the full window). The window is frozen at challenge time. Proof is the forwarder's record that it executed after challenge time + window + LATE_GRACE. | Anyone. Post from an address not linked to the stealth owner. | Same as above |
+| Failure to relay a signed request | The relayer's signed Receipt, plus the forwarder's record that the withdrawal executed after relayBy + LATE_GRACE. Late execution by the relayer itself also counts. Not slashable if the relayer proved with proveUnexecutable() that the stealth balance was below the amount at a time up to relayBy + LATE_GRACE (excusedAt). Clients must not accept a Receipt for a withdrawal that already has an excuse. | Anyone, within CLAIM_WINDOW (default 1 day) after relayBy | LIVENESS_SLASH_BPS of MIN_BOND (2%, so 20,000 EPH). CLAIMANT_REWARD_BPS (10%) of that goes to the prover, the rest goes to the bounty pool (decision 2). Nothing is burned. |
+| Censorship against a published policy | challenge() posts the full signed withdrawal on-chain against relayer R. The registry checks R's policy (token offered, fee at least minFeeBps, deadline leaves the full window). The window is frozen at challenge time. The withdrawal must be executable at challenge time: the stealth balance covers the amount and a dry run through StealthForwarder.probe (same signature, pull and exclusivity code as withdraw, always reverted) succeeds. During its window plus LATE_GRACE the relayer may call proveUnexecutable(): a balance below the amount, or a failed dry run of the exact posted (stealthSig, pull), rebuts the challenge. A failed dry run that used half or more of the available gas is inconclusive (ProbeGas). Proof is the forwarder's record that it executed after challenge time + window + LATE_GRACE. | Anyone. Post from an address not linked to the stealth owner. | Same as above |
 | Front-running | Not slashable, because it cannot hurt the user: the recipient and the fee cap are signed. Another relayer executing first only takes the fee, and the exclusive window covers the accepting relayer. | n/a | n/a |
 | Linking: batching stealth addresses | Prevented in code (one withdrawal per transaction). | n/a | n/a |
 | Linking: off-chain leaks (logging IPs, selling request data, publishing correlations) | Not provable on-chain. Evidence is published (hash on-chain as evidenceHash), then a timelocked EJECT proposal passes a holder vote. | Governance only | Ejection plus up to EVIDENCE_SLASH_MAX_BPS of the bond (default cap 50%). |
@@ -256,3 +256,11 @@ Still open:
 1. Which address is the mainnet bounty pool (for example a multisig), who controls it, and what it may be spent on. This needs counsel, because it changes how slashed tokens are viewed.
 2. Phase 1 governor: which multisig signers (Sirius plus who)?
 3. Legal: who confirms the relayer and tank classification in Estonia before phase 4?
+
+## RELAY-01 fix (included in the v2 contracts on mainnet)
+
+- challenge(): policy checks, then balance check, then dry run through StealthForwarder.probe. Garbage pulls, forged stealth signatures and unfunded stealth addresses are refused (NotExecutable).
+- proveUnexecutable(relayer, w, stealthSig, pull): rebuts an open challenge (balance short, or the posted pull fails) and excuses Receipts (balance short). Re-challenging after a rebuttal opens a fresh window.
+- isActive(): bond >= activeFloor() = MIN_BOND minus one liveness slash. register() still needs MIN_BOND, so one slash does not knock a MIN_BOND relayer out of the sponsored gas tank; a second fault before addBond() does.
+- Slashed EPH is never burned: claimant reward plus bountyPool, as before; comments now say so.
+- Known limit: a Receipt can only be excused by a short balance, since the Receipt does not bind the pull data. Binding a pull hash into Receipt v2 would close permit-revocation griefing on Receipts too.
