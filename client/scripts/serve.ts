@@ -58,6 +58,7 @@ async function main() {
     apiKey,
     tokenAllowlist: tokens ? new Set(tokens.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean)) : undefined,
     trustProxy: env("TRUST_PROXY", "0") === "1",
+    confirmTimeoutMs: Number(env("CONFIRM_TIMEOUT_SEC", "90")) * 1000,
     corsOrigin: opt("CORS_ORIGIN"),
   });
   const port = Number(env("PORT", "8787"));
